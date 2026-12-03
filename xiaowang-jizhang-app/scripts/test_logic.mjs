@@ -368,4 +368,34 @@ console.log('周期记账：')
   state.recurring = []
 }
 
+// ---- 冷启动恢复（防止 state 初始化期 TDZ 导致 localStorage 数据读不回）----
+// 这是本 bug 的回归测试：RECURRING_FREQS 曾因声明在 state 之后，冷启动时访问触发 TDZ，
+// 被 loadRecurring 的 try/catch 吞掉后返回空数组，导致规则"消失"（数据其实还在 localStorage）。
+// 必须用独立子进程测试：主进程里 ledger 模块已加载且 watcher 仍在跑，
+// 直接动态 import 会被旧 watcher 在 await 让出时把旧 state 写回 localStorage，污染 seed。
+console.log('冷启动恢复：')
+{
+  const { execFileSync } = await import('node:child_process')
+  const script = `
+    const s = new Map()
+    s.set('xwj_recurring_v1', JSON.stringify([{id:'rc_cold',name:'冷启动房租',type:'expense',amount:888,categoryId:'housing',accountId:'a',freq:'monthly',interval:1,startDate:'2024-01-05',lastRun:'',enabled:true,createdAt:1}]))
+    s.set('xwj_budgets_v1', JSON.stringify([{id:'bg_cold',categoryId:null,amount:1500,createdAt:1}]))
+    s.set('xwj_books_v1', JSON.stringify([{id:'main',name:'我的账本',createdAt:1}]))
+    s.set('xwj_active_book_v1', 'main')
+    globalThis.localStorage = { getItem:k=>s.has(k)?s.get(k):null, setItem:(k,v)=>s.set(k,v), removeItem:k=>s.delete(k) }
+    import('./src/store/ledger.js').then(m => {
+      console.log(JSON.stringify({
+        rec: m.state.recurring.map(r=>({name:r.name,amount:r.amount})),
+        bud: m.state.budgets.map(b=>b.amount),
+        books: m.state.books.map(b=>b.name)
+      }))
+    }).catch(e=>{ console.log('ERR:'+e.message) })
+  `
+  const out = execFileSync(process.execPath, ['--input-type=module', '-e', script], { cwd: process.cwd(), encoding: 'utf8' })
+  const cold = JSON.parse(out.trim())
+  ok('冷启动恢复周期规则（不丢失/不误判）', cold.rec.length === 1 && cold.rec[0].name === '冷启动房租' && cold.rec[0].amount === 888)
+  ok('冷启动恢复预算', cold.bud.length === 1 && cold.bud[0] === 1500)
+  ok('冷启动恢复账本列表', cold.books.length === 1 && cold.books[0] === '我的账本')
+}
+
 console.log(`\n全部通过：${pass} 项断言`)

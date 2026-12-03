@@ -19,6 +19,15 @@ const ACTIVE_BOOK_KEY = 'xwj_active_book_v1'
 const DEFAULT_BOOK_ID = 'main'
 const DATA_KEYS = [STORAGE_KEY, ACCOUNT_KEY, TEMPLATE_KEY, BUDGET_KEY, RECURRING_KEY]
 
+/** 频率选项（供 UI 展示 / normalizeRule 校验）。必须在 state 初始化前声明，
+ *  否则 loadRecurring→normalizeRule 在模块顶层执行时访问会触发 TDZ 报错，导致规则加载为空。 */
+export const RECURRING_FREQS = [
+  { id: 'daily', name: '每天' },
+  { id: 'weekly', name: '每周' },
+  { id: 'monthly', name: '每月' },
+  { id: 'yearly', name: '每年' }
+]
+
 /** 账本数据键：默认账本用旧键，其余账本加 __<id> 后缀，做到数据独立 */
 function dataKey(base, bookId) {
   return bookId === DEFAULT_BOOK_ID ? base : `${base}__${bookId}`
@@ -945,14 +954,6 @@ export function removeBook(id) {
  * 执行：App 启动时对每条启用规则，生成 lastRun 之后、今天（含）之前所有到期流水，
  *      并用 recurringId+date 去重保证幂等；生成后更新 lastRun。
  */
-
-/** 频率选项（供 UI 展示） */
-export const RECURRING_FREQS = [
-  { id: 'daily', name: '每天' },
-  { id: 'weekly', name: '每周' },
-  { id: 'monthly', name: '每月' },
-  { id: 'yearly', name: '每年' }
-]
 
 function validDate(v) {
   const s = String(v == null ? '' : v).trim()
