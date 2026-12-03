@@ -83,6 +83,10 @@ try {
       { id: 'bg1', categoryId: null, amount: 1000, createdAt: 1 },
       { id: 'bg2', categoryId: 'food', amount: 300, createdAt: 1 }
     ]
+    state.recurring = [
+      { id:'rc1', name:'房租', type:'expense', amount:2000, categoryId:'housing', accountId:'a', note:'', freq:'monthly', interval:1, startDate:'2024-01-05', lastRun:'2024-03-05', enabled:true, createdAt:1 },
+      { id:'rc2', name:'工资', type:'income', amount:12000, categoryId:'salary', accountId:'b', note:'', freq:'monthly', interval:1, startDate:'2024-01-10', lastRun:'2024-03-10', enabled:true, createdAt:2 }
+    ]
 
     // 与 MineView 真实导出逻辑一致：余额调整/期初余额保留真实类型并打标记，保证回导后仍不计入收支
     const detailRow = (r) => {
@@ -111,12 +115,13 @@ try {
     URL.createObjectURL = orig
 
     // 用导出的 ZIP 还原成 File，再导入
-    let importResult = null, restoredImages = null, parsedBudgetsDump = null
+    let importResult = null, restoredImages = null, parsedBudgetsDump = null, parsedRecurringDump = null
     if (bytes) {
       const file = new File([bytes], 'x.zip', { type: 'application/zip' })
       const parsed = await dataIOMod.parseImportFile(file)
       parsedBudgetsDump = parsed.budgets.map(b => ({ c: b.categoryId, a: b.amount }))
-      importResult = { records: parsed.records.length, imageCount: parsed.imageCount, hasImages: !!parsed.images, budgets: parsed.budgets.length }
+      parsedRecurringDump = parsed.recurring.map(x => ({ n: x.name, t: x.type, a: x.amount, f: x.freq, acc: x.accountName, cat: x.categoryId, lr: x.lastRun }))
+      importResult = { records: parsed.records.length, imageCount: parsed.imageCount, hasImages: !!parsed.images, budgets: parsed.budgets.length, recurring: parsed.recurring.length }
       // 覆盖导入，验证图片回写
       dataIOMod.applyImport(parsed, 'replace')
       const recWithImg = state.records.find(x => x.id === 'r1')
@@ -128,6 +133,12 @@ try {
     const hasTotalBg = !!state.budgets.find(b => b.categoryId === null && Math.abs(b.amount - 1000) < 0.001)
     const hasFoodBg = !!state.budgets.find(b => b.categoryId === 'food' && Math.abs(b.amount - 300) < 0.001)
     const budgetsParsed = importResult ? importResult.budgets : 0
+
+    // 周期规则：导出→导入后是否完整还原
+    const recurringAfter = state.recurring.length
+    const rentRule = state.recurring.find(x => x.name === '房租')
+    const salaryRule = state.recurring.find(x => x.name === '工资')
+    const recurringParsed = importResult ? importResult.recurring : 0
 
     // 余额调整 / 期初余额：导出→导入后是否仍保持「不计入收支」的特殊身份
     const adjRec = state.records.find(x => x.id === 'r3')
@@ -145,6 +156,10 @@ try {
       importResult, restoredImages, budgetsParsed, budgetsAfter, hasTotalBg, hasFoodBg,
       bgDump: state.budgets.map(b => ({ c: b.categoryId, a: b.amount })),
       pBg: parsedBudgetsDump,
+      recurringParsed, recurringAfter,
+      rentRule: rentRule ? { t: rentRule.type, a: rentRule.amount, f: rentRule.freq, cat: rentRule.categoryId, acc: rentRule.accountId, lr: rentRule.lastRun } : null,
+      salaryRule: salaryRule ? { t: salaryRule.type, a: salaryRule.amount, f: salaryRule.freq, cat: salaryRule.categoryId, acc: salaryRule.accountId } : null,
+      pRc: parsedRecurringDump,
       balA: ledgerMod.accountBalanceOf('a'),
       recsAfter: state.records.length,
       adjCat: adjRec ? adjRec.categoryId : null, adjFlag: adjRec ? adjRec.adjust : null,
@@ -166,6 +181,10 @@ try {
   ok('导入后还原 2 条预算', data.budgetsAfter === 2)
   ok('总预算金额还原正确', data.hasTotalBg === true)
   ok('分类预算金额还原正确', data.hasFoodBg === true)
+  ok('导出解析到 2 条周期规则', data.recurringParsed === 2)
+  ok('导入后还原 2 条周期规则', data.recurringAfter === 2)
+  ok('房租规则（支出/分类/账户/频率/上次执行）还原正确', data.rentRule && data.rentRule.t === 'expense' && data.rentRule.f === 'monthly' && data.rentRule.cat === 'housing' && data.rentRule.acc === 'a' && data.rentRule.lr === '2024-03-05')
+  ok('工资规则（收入/账户b）还原正确', data.salaryRule && data.salaryRule.t === 'income' && data.salaryRule.acc === 'b')
   ok('导入后还原 4 条流水', data.recsAfter === 4)
   ok('余额调整回导后仍为 adjust 分类', data.adjCat === 'adjust_i' && data.adjFlag === true)
   ok('期初余额回导后仍为 carryover 分类', data.coCat === 'carryover_e' && data.coFlag === true)

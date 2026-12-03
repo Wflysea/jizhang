@@ -8,7 +8,7 @@
  * 导出的表格可直接改完再导回，账户表与流水表少了也能单独导入。
  */
 import * as XLSX from 'xlsx'
-import { state, accountName } from '../store/ledger.js'
+import { state, accountName, RECURRING_FREQS, recurringDesc } from '../store/ledger.js'
 import { ACCOUNT_GROUPS, getCategories, getCategory, normalizeGroupId, EXPENSE_CATEGORIES } from '../data/categories.js'
 import { exportFile } from './fileExport.js'
 import {
@@ -61,6 +61,27 @@ export function templateRows() {
       : (t.accountId ? accountName(t.accountId) : ''),
     '备注': t.note || '',
     '模板ID': t.id
+  }))
+}
+
+/** 周期记账规则行（导出用）：频率/分类用中文，账户用名称，回导时按名称还原 */
+export function recurringRows() {
+  const freqName = id => (RECURRING_FREQS.find(f => f.id === id) || {}).name || id
+  return state.recurring.map(r => ({
+    '规则名称': r.name,
+    '类型': r.type === 'transfer' ? '转账' : (r.type === 'income' ? '收入' : '支出'),
+    '分类': r.type === 'transfer' ? '转账' : getCategory(r.type, r.categoryId).name,
+    '金额': money2(r.amount),
+    '账户': r.type === 'transfer'
+      ? `${r.fromAccountId ? accountName(r.fromAccountId) : ''} → ${r.toAccountId ? accountName(r.toAccountId) : ''}`
+      : (r.accountId ? accountName(r.accountId) : ''),
+    '备注': r.note || '',
+    '频率': freqName(r.freq),
+    '间隔': r.interval,
+    '首次日期': r.startDate,
+    '上次执行': r.lastRun || '',
+    '状态': r.enabled ? '启用' : '停用',
+    '规则ID': r.id
   }))
 }
 
@@ -133,6 +154,14 @@ export function exportBackup(balances, summaryBuilders) {
     XLSX.utils.book_append_sheet(wb, wsBg, '预算')
   }
 
+  // 周期记账规则
+  const rules = recurringRows()
+  if (rules.length) {
+    const wsRc = XLSX.utils.json_to_sheet(rules)
+    wsRc['!cols'] = [{ wch: 16 }, { wch: 8 }, { wch: 10 }, { wch: 10 }, { wch: 26 }, { wch: 20 }, { wch: 8 }, { wch: 8 }, { wch: 12 }, { wch: 12 }, { wch: 8 }, { wch: 22 }]
+    XLSX.utils.book_append_sheet(wb, wsRc, '周期记账')
+  }
+
   const xlsxB64 = XLSX.write(wb, { type: 'base64', bookType: 'xlsx' })
 
   // 文件名带上当前账本名，便于区分不同账本的备份（仅清理文件名非法字符）
@@ -159,6 +188,8 @@ export function exportBackup(balances, summaryBuilders) {
     accounts: state.accounts.length,
     records: state.records.length,
     templates: tpl.length,
+    budgets: budgets.length,
+    recurring: rules.length,
     images: imageFiles.length
   }
 }
@@ -378,6 +409,57 @@ function normBudget(row) {
 }
 
 /**
+ * 周期规则行归一 → 草稿（账户用名称表示，写入时再映射成 id）。
+ * 兼容原始 Excel 行与已归一化对象（applyImport 二次归一须幂等）。
+ */
+function normRecurring(row) {
+  if (!row) return null
+  const name = String(row['规则名称'] ?? row.name ?? '').trim()
+  const amount = Number(String(row['金额'] ?? row.amount ?? '').toString().replace(/[¥,\s]/g, ''))
+  if (!name || !Number.isFinite(amount) || amount <= 0) return null
+
+  const type = toType(row['类型'] ?? row.type)
+  if (!type) return null
+
+  const freqRaw = String(row['频率'] ?? row.freq ?? '').trim()
+  let freq = freqRaw
+  const f = RECURRING_FREQS.find(x => x.id === freqRaw || x.name === freqRaw)
+  if (f) freq = f.id
+  else if (/天|日|daily/.test(freqRaw)) freq = 'daily'
+  else if (/周|weekly/.test(freqRaw)) freq = 'weekly'
+  else if (/月|monthly/.test(freqRaw)) freq = 'monthly'
+  else if (/年|yearly/.test(freqRaw)) freq = 'yearly'
+  if (!RECURRING_FREQS.some(x => x.id === freq)) freq = 'monthly'
+
+  const interval = Math.min(99, Math.max(1, Number(row['间隔'] ?? row.interval) || 1))
+  const startDate = toDate(row['首次日期'] ?? row.startDate) || ''
+  const lastRun = toDate(row['上次执行'] ?? row.lastRun) || ''
+  const enabledRaw = String(row['状态'] ?? row.enabled ?? '').trim()
+  const enabled = enabledRaw === '' ? true : !/^(停用|禁用|否|no|false|0|disabled)$/i.test(enabledRaw)
+
+  const o = {
+    id: String(row['规则ID'] ?? row.id ?? '').trim(),
+    name: name.slice(0, 16),
+    type,
+    amount: money2(amount),
+    note: String(row['备注'] ?? row.note ?? '').trim().slice(0, 30),
+    freq, interval, startDate, lastRun, enabled
+  }
+  if (type === 'transfer') {
+    const accRaw = String(row['账户'] ?? row.account ?? '').trim()
+    let from = String(row.fromName ?? '').trim()
+    let to = String(row.toName ?? '').trim()
+    if (!from && !to && accRaw) [from, to] = accRaw.split(/\s*(?:→|->|至|to)\s*/)
+    o.fromName = from.slice(0, 16)
+    o.toName = to.slice(0, 16)
+  } else {
+    o.categoryId = toCategory(type, row.categoryId ?? row['分类'] ?? row.category ?? '')
+    o.accountName = String(row['账户'] ?? row.account ?? row.accountName ?? '').trim().slice(0, 16)
+  }
+  return o
+}
+
+/**
  * 解析导入文件（仅 .xlsx / .xls）
  * @returns {Promise<{kind, source, accounts, records, templates}>}
  *   kind: 'backup'（账号+流水）| 'accounts'（仅账号）| 'records'（仅流水）
@@ -429,6 +511,7 @@ export function parseImportFile(file) {
         const records = []
         const templates = []
         const budgets = []
+        const recurring = []
 
         for (const sheetName of wb.SheetNames) {
           const rows = XLSX.utils.sheet_to_json(wb.Sheets[sheetName], { defval: '' })
@@ -446,8 +529,13 @@ export function parseImportFile(file) {
           // 预算表（含「预算」字样或「每月预算」列且非流水表）
           const isBudgetSheet = /预算/.test(sheetName) ||
             (head.some(h => /每月预算/.test(h)) && !head.some(h => /日期/.test(h)) && !isSummarySheet)
+          // 周期记账表（含「周期」字样或「规则名称/首次日期」列）
+          const isRecurringSheet = /周期|定时|自动记账/.test(sheetName) ||
+            (head.some(h => /规则名称/.test(h)) && head.some(h => /首次日期/.test(h)))
 
-          if (isBudgetSheet) {
+          if (isRecurringSheet) {
+            for (const r of rows) { const rc = normRecurring(r); if (rc) recurring.push(rc) }
+          } else if (isBudgetSheet) {
             for (const r of rows) { const b = normBudget(r); if (b) budgets.push(b) }
           } else if (isTemplateSheet) {
             for (const r of rows) { const t = normTemplate(r); if (t) templates.push(t) }
@@ -458,19 +546,20 @@ export function parseImportFile(file) {
           }
         }
 
-        if (!accounts.length && !records.length && !templates.length && !budgets.length) {
-          throw new Error('表格中没有可导入的数据（需含「账户」「明细流水」「模板」或「预算」工作表）')
+        if (!accounts.length && !records.length && !templates.length && !budgets.length && !recurring.length) {
+          throw new Error('表格中没有可导入的数据（需含「账户」「明细流水」「模板」「预算」或「周期记账」工作表）')
         }
         const imageCount = Object.values(imageMap).reduce((s, arr) => s + arr.filter(Boolean).length, 0)
         resolve({
-          kind: templates.length && !accounts.length && !records.length && !budgets.length
+          kind: (!accounts.length && !records.length && !budgets.length && !recurring.length && templates.length)
             ? 'templates'
-            : (accounts.length && records.length ? 'backup' : (accounts.length ? 'accounts' : (records.length ? 'records' : 'budgets'))),
+            : (accounts.length && records.length ? 'backup' : (accounts.length ? 'accounts' : (records.length ? 'records' : (!recurring.length ? 'budgets' : 'recurring')))),
           source: isZip(buf) ? 'ZIP 备份' : 'Excel',
           accounts,
           records,
           templates,
           budgets,
+          recurring,
           images: imageMap,
           imageCount
         })
@@ -596,6 +685,59 @@ function materializeBudgets(rawBudgets, result, replace) {
 }
 
 /**
+ * 周期规则写入：replace 时整体替换；merge 时按 id 或「名称+类型+金额」去重。
+ * 账户按名称/id 软匹配（匹配不到留空，不自动新建），需在账户处理完之后调用。
+ */
+function materializeRecurring(rawRecurring, result, replace) {
+  const resolveId = name => {
+    if (!name) return ''
+    const hit = state.accounts.find(a => a.name === name) || state.accounts.find(a => a.id === name)
+    return hit ? hit.id : ''
+  }
+  const build = (r, i) => {
+    const rule = {
+      id: r.id || `imp_rc_${Date.now()}_${i}`,
+      name: r.name, type: r.type, amount: r.amount, note: r.note,
+      freq: r.freq, interval: r.interval, startDate: r.startDate,
+      lastRun: r.lastRun, enabled: r.enabled, createdAt: Date.now()
+    }
+    if (r.type === 'transfer') {
+      rule.fromAccountId = resolveId(r.fromName)
+      rule.toAccountId = resolveId(r.toName)
+    } else {
+      rule.categoryId = r.categoryId
+      rule.accountId = resolveId(r.accountName)
+    }
+    return rule
+  }
+
+  if (replace) {
+    if (!rawRecurring.length) return
+    const used = new Set()
+    state.recurring = rawRecurring.map((r, i) => {
+      const rule = build(r, i)
+      if (used.has(rule.id)) rule.id = `imp_rc_${Date.now()}_${i}`
+      used.add(rule.id)
+      return rule
+    })
+    result.addedRecurring = state.recurring.length
+    return
+  }
+
+  const ids = new Set(state.recurring.map(x => x.id))
+  const keys = new Set(state.recurring.map(x => `${x.name}|${x.type}|${x.amount}`))
+  for (let i = 0; i < rawRecurring.length; i++) {
+    const r = rawRecurring[i]
+    const key = `${r.name}|${r.type}|${r.amount}`
+    if ((r.id && ids.has(r.id)) || keys.has(key)) { result.skippedRecurring++; continue }
+    const rule = build(r, i)
+    ids.add(rule.id); keys.add(key)
+    state.recurring.push(rule)
+    result.addedRecurring++
+  }
+}
+
+/**
  * 写入导入的数据
  * @param {{accounts:Array, records:Array, templates:Array}} data parseImportFile 的结果
  * @param {'merge'|'replace'} mode 合并（跳过重复）/ 覆盖（替换全部）
@@ -606,12 +748,14 @@ export function applyImport(data, mode = 'merge') {
   const rawRecords = (data.records || []).map(normRecord).filter(Boolean)
   const rawTemplates = (data.templates || []).map(normTemplate).filter(Boolean)
   const rawBudgets = (data.budgets || []).map(normBudget).filter(Boolean)
+  const rawRecurring = (data.recurring || []).map(normRecurring).filter(Boolean)
   const imageMap = data.images || {}
   const result = {
     addedAccounts: 0, skippedAccounts: 0,
     addedRecords: 0, skippedRecords: 0, createdAccounts: 0,
     addedTemplates: 0, skippedTemplates: 0,
-    addedBudgets: 0, skippedBudgets: 0
+    addedBudgets: 0, skippedBudgets: 0,
+    addedRecurring: 0, skippedRecurring: 0
   }
 
   if (mode === 'replace') {
@@ -652,6 +796,7 @@ export function applyImport(data, mode = 'merge') {
     result.addedRecords = state.records.length
     materializeTemplates(rawTemplates, result, true)
     materializeBudgets(rawBudgets, result, true)
+    materializeRecurring(rawRecurring, result, true)
     return result
   }
 
@@ -699,6 +844,7 @@ export function applyImport(data, mode = 'merge') {
 
   materializeTemplates(rawTemplates, result, false)
   materializeBudgets(rawBudgets, result, false)
+  materializeRecurring(rawRecurring, result, false)
   return result
 }
 

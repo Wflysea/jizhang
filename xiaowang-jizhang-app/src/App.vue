@@ -9,7 +9,8 @@ import AccountView from './views/AccountView.vue'
 import MineView from './views/MineView.vue'
 import BudgetView from './views/BudgetView.vue'
 import BookView from './views/BookView.vue'
-import { state, openAdd } from './store/ledger.js'
+import RecurringView from './views/RecurringView.vue'
+import { state, openAdd, runRecurring } from './store/ledger.js'
 import { handleBack } from './utils/back.js'
 
 const VIEWS = { detail: DetailView, stats: StatsView, account: AccountView, mine: MineView }
@@ -21,10 +22,20 @@ const currentView = computed(() => VIEWS[tab.value])
  * 有弹层（编辑页 / 选择器 / 调整弹层…）时逐层关闭；
  * 没有任何弹层时，2 秒内连按两次才退出，避免误触直接退出程序。 */
 const exitTip = ref('')
+const recurringTip = ref('')
 let lastBack = 0
 let tipTimer = null
 
 onMounted(() => {
+  // 启动时自动补记到期的周期账目（幂等，不会重复生成）
+  try {
+    const res = runRecurring()
+    if (res.count > 0) {
+      recurringTip.value = `已自动补记 ${res.count} 笔周期账目`
+      setTimeout(() => { recurringTip.value = '' }, 3500)
+    }
+  } catch (e) { /* 自动补记失败不影响 App 启动 */ }
+
   CapApp.addListener('backButton', async () => {
     if (handleBack()) return                 // 已关闭某个弹层，不退出
 
@@ -53,6 +64,9 @@ onMounted(() => {
 
     <div v-if="state.bookOpen" class="overlay"><BookView /></div>
 
+    <div v-if="state.recurringOpen" class="overlay"><RecurringView /></div>
+
+    <div v-if="recurringTip" class="recurring-tip">{{ recurringTip }}</div>
     <div v-if="exitTip" class="exit-tip">{{ exitTip }}</div>
   </div>
 </template>
@@ -64,11 +78,12 @@ onMounted(() => {
   z-index: 100;
   background: var(--bg);
 }
-.exit-tip {
+.exit-tip, .recurring-tip {
   position: fixed; left: 50%; bottom: 100px; transform: translateX(-50%);
   background: rgba(0, 0, 0, .78); color: #fff;
   font-size: 14px; padding: 9px 18px; border-radius: 20px;
-  z-index: 999; animation: fade .18s ease;
+  z-index: 999; animation: fade .18s ease; white-space: nowrap;
 }
+.recurring-tip { bottom: 140px; background: rgba(255, 138, 0, .94); }
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
 </style>

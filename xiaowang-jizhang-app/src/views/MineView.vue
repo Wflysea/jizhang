@@ -76,7 +76,7 @@ function byMonth() {
 }
 
 async function doExport(kind) {
-  if (!state.records.length && !state.accounts.length && !state.templates.length) {
+  if (!state.records.length && !state.accounts.length && !state.templates.length && !state.budgets.length && !state.recurring.length) {
     alert('还没有任何数据可导出')
     return
   }
@@ -123,10 +123,12 @@ function confirmImport(mode) {
   const tplText = mode === 'replace'
     ? `、${r.addedTemplates} 个模板`
     : `、${r.addedTemplates} 个模板${r.skippedTemplates ? `（跳过 ${r.skippedTemplates} 个重复）` : ''}`
+  const bgText = (r.addedBudgets ? `、${r.addedBudgets} 项预算` : '')
+  const rcText = (r.addedRecurring ? `、${r.addedRecurring} 条周期规则` : '')
   const imgText = (d.imageCount ? `、${d.imageCount} 张凭证图片` : '')
   alert(mode === 'replace'
-    ? `已覆盖导入：${r.addedAccounts} 个账号、${r.addedRecords} 笔流水${tplText}${imgText}`
-    : `已合并导入：新增 ${r.addedAccounts} 个账号${r.skippedAccounts ? `（跳过 ${r.skippedAccounts} 个重复）` : ''}、${r.addedRecords} 笔流水${r.skippedRecords ? `（跳过 ${r.skippedRecords} 笔重复）` : ''}${tplText}${imgText}` +
+    ? `已覆盖导入：${r.addedAccounts} 个账号、${r.addedRecords} 笔流水${tplText}${bgText}${rcText}${imgText}`
+    : `已合并导入：新增 ${r.addedAccounts} 个账号${r.skippedAccounts ? `（跳过 ${r.skippedAccounts} 个重复）` : ''}、${r.addedRecords} 笔流水${r.skippedRecords ? `（跳过 ${r.skippedRecords} 笔重复）` : ''}${tplText}${bgText}${rcText}${imgText}` +
       (r.createdAccounts ? `；流水引用了未知账户，已自动新建 ${r.createdAccounts} 个` : ''))
 }
 
@@ -137,6 +139,8 @@ const impSummary = computed(() => {
   if (d.accounts.length) parts.push(`${d.accounts.length} 个账号`)
   if (d.records.length) parts.push(`${d.records.length} 笔流水`)
   if (d.templates && d.templates.length) parts.push(`${d.templates.length} 个模板`)
+  if (d.budgets && d.budgets.length) parts.push(`${d.budgets.length} 项预算`)
+  if (d.recurring && d.recurring.length) parts.push(`${d.recurring.length} 条周期规则`)
   if (d.imageCount) parts.push(`${d.imageCount} 张图片`)
   return parts.join('、')
 })
@@ -268,6 +272,14 @@ function doUndo() {
         <span class="li-txt">
           预算管理
           <em class="li-sub">{{ state.budgets.length ? `已设置 ${state.budgets.length} 项预算` : '设置月度预算，掌控开支' }}</em>
+        </span>
+        <span class="arrow">›</span>
+      </button>
+      <button class="li" @click="state.recurringOpen = true">
+        <span class="li-ico">⏰</span>
+        <span class="li-txt">
+          周期记账
+          <em class="li-sub">{{ state.recurring.length ? `${state.recurring.length} 条规则，打开 App 自动记账` : '房租/工资等固定账目自动生成' }}</em>
         </span>
         <span class="arrow">›</span>
       </button>

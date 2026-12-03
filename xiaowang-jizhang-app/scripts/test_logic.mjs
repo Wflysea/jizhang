@@ -308,4 +308,64 @@ console.log('多账本：')
   ok('拒绝删除最后一个账本', removeBook(mainId) === false && state.books.length === 1)
 }
 
+// ---- 周期记账（自动记账） ----
+console.log('周期记账：')
+{
+  const { addRecurring, removeRecurring, updateRecurring, toggleRecurring, runRecurring, nextRunDate, recurringDesc, addBook, switchBook, removeBook } = ledger
+  const fmt = ledger.fmtDate, td = ledger.today
+
+  // 干净环境
+  state.accounts = [{ id: 'a', groupId: 'financial', name: '现金' }]
+  state.records = []
+  state.recurring = []
+
+  // —— 日期推算（有 lastRun 时不依赖今天）——
+  const r = addRecurring({ name: '房租', type: 'expense', amount: 2000, categoryId: 'housing', accountId: 'a', freq: 'monthly', interval: 1, startDate: '2024-01-15', lastRun: '2024-02-15' })
+  ok('monthly 下次=2024-03-15', nextRunDate(r) === '2024-03-15')
+  updateRecurring(r.id, { startDate: '2024-01-31', lastRun: '2024-01-31' })
+  ok('monthly 月末clamp 下次=2024-02-29（闰年）', nextRunDate(r) === '2024-02-29')
+  updateRecurring(r.id, { freq: 'yearly', startDate: '2024-02-29', lastRun: '2024-02-29' })
+  ok('yearly 闰日 下次=2025-02-28', nextRunDate(r) === '2025-02-28')
+  updateRecurring(r.id, { freq: 'weekly', interval: 1, startDate: '2024-01-01', lastRun: '2024-01-01' })
+  ok('weekly 下次=2024-01-08', nextRunDate(r) === '2024-01-08')
+  updateRecurring(r.id, { freq: 'monthly', interval: 2, startDate: '2024-01-10', lastRun: '2024-01-10' })
+  ok('monthly 间隔2 下次=2024-03-10', nextRunDate(r) === '2024-03-10')
+  ok('recurringDesc 含间隔信息', /2/.test(recurringDesc(r)))
+  removeRecurring(r.id)
+
+  // —— 执行补记：daily，起始=3天前，首次运行生成到今天 ——
+  const d = new Date(); d.setDate(d.getDate() - 3); const start = fmt(d)
+  const rDaily = addRecurring({ name: '午餐', type: 'expense', amount: 30, categoryId: 'food', accountId: 'a', freq: 'daily', interval: 1, startDate: start })
+  const res1 = runRecurring()
+  ok('daily 首次补记 4 笔（含今天）', res1.count === 4)
+  ok('生成记录带 recurringId', state.records.filter(x => x.recurringId === rDaily.id).length === 4)
+  ok('lastRun 更新为今天', rDaily.lastRun === td())
+  // 幂等：再次运行不重复生成
+  const res2 = runRecurring()
+  ok('重复运行生成 0 笔（幂等）', res2.count === 0)
+  ok('仍只有 4 笔', state.records.filter(x => x.recurringId === rDaily.id).length === 4)
+  // 停用后 nextRunDate 为空
+  toggleRecurring(rDaily.id)
+  ok('停用后 nextRunDate 为空', nextRunDate(rDaily) === '')
+  toggleRecurring(rDaily.id)
+
+  // 转账规则同账户 → 拒绝生成
+  const rBad = addRecurring({ name: '转账', type: 'transfer', amount: 50, fromAccountId: 'a', toAccountId: 'a', freq: 'daily', startDate: start, lastRun: start })
+  const res3 = runRecurring()
+  ok('转账同账户不生成', res3.count === 0)
+  removeRecurring(rBad.id)
+  removeRecurring(rDaily.id)
+
+  // —— 账本隔离 ——
+  state.recurring = []
+  addRecurring({ name: '默认账本规则', type: 'expense', amount: 10, categoryId: 'food', accountId: 'a', freq: 'monthly', startDate: '2024-01-01' })
+  ok('默认账本有 1 条规则', state.recurring.length === 1)
+  const nb = addBook('规则隔离账本')
+  ok('新账本规则为空', state.recurring.length === 0)
+  switchBook('main')
+  ok('切回默认账本规则仍在', state.recurring.length === 1 && state.recurring[0].name === '默认账本规则')
+  removeBook(nb.id)
+  state.recurring = []
+}
+
 console.log(`\n全部通过：${pass} 项断言`)

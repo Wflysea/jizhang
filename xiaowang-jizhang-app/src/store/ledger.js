@@ -12,11 +12,12 @@ const STORAGE_KEY = 'xwj_records_v1'
 const ACCOUNT_KEY = 'xwj_accounts_v1'
 const TEMPLATE_KEY = 'xwj_templates_v1'
 const BUDGET_KEY = 'xwj_budgets_v1'
+const RECURRING_KEY = 'xwj_recurring_v1'
 /* 多账本：账本元数据 + 当前账本 id；默认账本沿用旧的无后缀键，老用户数据无缝保留 */
 const BOOKS_KEY = 'xwj_books_v1'
 const ACTIVE_BOOK_KEY = 'xwj_active_book_v1'
 const DEFAULT_BOOK_ID = 'main'
-const DATA_KEYS = [STORAGE_KEY, ACCOUNT_KEY, TEMPLATE_KEY, BUDGET_KEY]
+const DATA_KEYS = [STORAGE_KEY, ACCOUNT_KEY, TEMPLATE_KEY, BUDGET_KEY, RECURRING_KEY]
 
 /** 账本数据键：默认账本用旧键，其余账本加 __<id> 后缀，做到数据独立 */
 function dataKey(base, bookId) {
@@ -157,6 +158,18 @@ function loadBudgets(bookId) {
   return []
 }
 
+/** 周期记账规则：按账本隔离。字段齐全性由 normalize 保证 */
+function loadRecurring(bookId) {
+  try {
+    const raw = localStorage.getItem(dataKey(RECURRING_KEY, bookId))
+    if (raw) {
+      const parsed = JSON.parse(raw)
+      if (Array.isArray(parsed)) return parsed.map(normalizeRule).filter(Boolean)
+    }
+  } catch (e) { /* 解析失败则按空处理 */ }
+  return []
+}
+
 /* ---------- 全局状态 ---------- */
 const _books = loadBooks()
 const _activeBookId = loadActiveBookId(_books)
@@ -175,12 +188,16 @@ export const state = reactive({
   templates: loadTemplates(_activeBookId),
   /** 预算列表（持久化，按自然月维度；categoryId 为 null 表示总预算） */
   budgets: loadBudgets(_activeBookId),
+  /** 周期记账规则列表（持久化，按账本隔离） */
+  recurring: loadRecurring(_activeBookId),
   /** 记一笔弹层：null | { type, categoryId, amount, note, date, accountId } */
   editing: null,
   /** 预算管理全屏页是否打开 */
   budgetOpen: false,
   /** 账本管理全屏页是否打开 */
-  bookOpen: false
+  bookOpen: false,
+  /** 周期记账管理全屏页是否打开 */
+  recurringOpen: false
 })
 
 /** 明细页可选的时间范围 */
@@ -242,6 +259,12 @@ watch(
 watch(
   () => state.budgets,
   (v) => saveActive(() => localStorage.setItem(dataKey(BUDGET_KEY, state.activeBookId), JSON.stringify(v))),
+  { deep: true }
+)
+
+watch(
+  () => state.recurring,
+  (v) => saveActive(() => localStorage.setItem(dataKey(RECURRING_KEY, state.activeBookId), JSON.stringify(v))),
   { deep: true }
 )
 
@@ -823,6 +846,7 @@ function saveBookData(bookId) {
   saveActive(() => localStorage.setItem(dataKey(ACCOUNT_KEY, bookId), JSON.stringify(state.accounts)))
   saveActive(() => localStorage.setItem(dataKey(TEMPLATE_KEY, bookId), JSON.stringify(state.templates)))
   saveActive(() => localStorage.setItem(dataKey(BUDGET_KEY, bookId), JSON.stringify(state.budgets)))
+  saveActive(() => localStorage.setItem(dataKey(RECURRING_KEY, bookId), JSON.stringify(state.recurring)))
 }
 
 /** 当前账本对象 */
@@ -858,8 +882,10 @@ export function switchBook(id) {
   state.accounts = loadAccounts(id)
   state.templates = loadTemplates(id)
   state.budgets = loadBudgets(id)
+  state.recurring = loadRecurring(id)
   state.editing = null
   state.budgetOpen = false
+  state.recurringOpen = false
   state.month = nowMonth()
   return true
 }
@@ -909,6 +935,210 @@ export function removeBook(id) {
     saveActive(() => localStorage.removeItem(dataKey(base, id)))
   }
   return true
+}
+
+/* ---------- 周期记账（自动记账） ----------
+ * 规则字段：
+ *  id, name, type(income|expense|transfer), amount, categoryId / fromAccountId+toAccountId / accountId,
+ *  note, freq(daily|weekly|monthly|yearly), interval(每 N 个周期), startDate(锚点/首次日期),
+ *  lastRun(上次已生成的日期), enabled, createdAt
+ * 执行：App 启动时对每条启用规则，生成 lastRun 之后、今天（含）之前所有到期流水，
+ *      并用 recurringId+date 去重保证幂等；生成后更新 lastRun。
+ */
+
+/** 频率选项（供 UI 展示） */
+export const RECURRING_FREQS = [
+  { id: 'daily', name: '每天' },
+  { id: 'weekly', name: '每周' },
+  { id: 'monthly', name: '每月' },
+  { id: 'yearly', name: '每年' }
+]
+
+function validDate(v) {
+  const s = String(v == null ? '' : v).trim()
+  return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : ''
+}
+
+function dateAddDays(dateStr, days) {
+  const [y, m, d] = dateStr.split('-').map(Number)
+  const dt = new Date(y, m - 1, d)
+  dt.setDate(dt.getDate() + days)
+  return fmtDate(dt)
+}
+
+function daysInMonth(y, m) {
+  return new Date(y, m, 0).getDate()
+}
+
+/** 归一化周期规则；非法（金额≤0）返回 null */
+export function normalizeRule(row) {
+  if (!row) return null
+  const amount = Math.round((Number(row.amount) || 0) * 100) / 100
+  if (amount <= 0) return null
+  const type = row.type === 'income' ? 'income' : (row.type === 'transfer' ? 'transfer' : 'expense')
+  const freq = RECURRING_FREQS.some(f => f.id === row.freq) ? row.freq : 'monthly'
+  const startDate = validDate(row.startDate) || today()
+  const r = {
+    id: String(row.id || `rc_${Date.now()}`),
+    name: String(row.name || '').trim().slice(0, 16),
+    type, amount, freq,
+    interval: Math.min(99, Math.max(1, Number(row.interval) || 1)),
+    startDate,
+    lastRun: validDate(row.lastRun),
+    enabled: row.enabled !== false && row.enabled !== 'false' && row.enabled !== 0,
+    note: String(row.note || '').trim().slice(0, 30),
+    createdAt: Number(row.createdAt) || Date.now()
+  }
+  if (type === 'transfer') {
+    r.fromAccountId = String(row.fromAccountId || '').trim()
+    r.toAccountId = String(row.toAccountId || '').trim()
+  } else {
+    r.categoryId = String(row.categoryId || getCategory(type, 'food').id)
+    r.accountId = String(row.accountId || '').trim()
+  }
+  if (!r.name) r.name = type === 'transfer' ? '转账' : getCategory(type, r.categoryId).name
+  return r
+}
+
+/** 第 n 次（n 从 0 起）应执行的日期 */
+function occurrenceAt(rule, n) {
+  const [sy, sm, sd] = rule.startDate.split('-').map(Number)
+  const step = rule.interval
+  if (rule.freq === 'daily') return dateAddDays(rule.startDate, n * step)
+  if (rule.freq === 'weekly') return dateAddDays(rule.startDate, n * step * 7)
+  if (rule.freq === 'monthly') {
+    const total = (sm - 1) + n * step
+    const y = sy + Math.floor(total / 12)
+    const m = (total % 12) + 1
+    return `${y}-${pad(m)}-${pad(Math.min(sd, daysInMonth(y, m)))}`
+  }
+  // yearly
+  const y = sy + n * step
+  return `${y}-${pad(sm)}-${pad(Math.min(sd, daysInMonth(y, sm)))}`
+}
+
+/** 列出从 startDate 到 endDate（含）的所有执行日期（上限 5000 条，防失控） */
+function occurrencesUpTo(rule, endDate) {
+  if (!rule.startDate || rule.startDate > endDate) return []
+  const out = []
+  for (let n = 0; n < 5000; n++) {
+    const ds = occurrenceAt(rule, n)
+    if (ds > endDate) break
+    out.push(ds)
+  }
+  return out
+}
+
+/** 某规则的下一次执行日期（lastRun 之后的第一条）；停用返回空串 */
+export function nextRunDate(rule) {
+  if (!rule || !rule.enabled) return ''
+  const step = rule.interval
+  for (let n = 0; n < 100000; n++) {
+    const ds = occurrenceAt(rule, n)
+    const ref = rule.lastRun || dateAddDays(rule.startDate, -1)
+    if (ds > ref) return ds
+  }
+  return ''
+}
+
+let rcSeq = 0
+
+/** 新增周期规则；返回新建对象（金额非法返回 null） */
+export function addRecurring(data) {
+  const r = normalizeRule({ ...data, id: data.id || `rc_${Date.now()}_${rcSeq++}`, createdAt: Date.now() })
+  if (!r) return null
+  state.recurring.unshift(r)
+  return r
+}
+
+/** 修改周期规则；返回更新后的对象，找不到返回 null */
+export function updateRecurring(id, patch) {
+  const r = state.recurring.find(x => x.id === id)
+  if (!r) return null
+  const merged = normalizeRule({ ...r, ...patch, id: r.id, createdAt: r.createdAt })
+  if (!merged) return null
+  Object.assign(r, merged)
+  return r
+}
+
+export function removeRecurring(id) {
+  const i = state.recurring.findIndex(x => x.id === id)
+  if (i > -1) state.recurring.splice(i, 1)
+}
+
+/** 启停切换；返回切换后的 enabled，找不到返回 null */
+export function toggleRecurring(id) {
+  const r = state.recurring.find(x => x.id === id)
+  if (!r) return null
+  r.enabled = !r.enabled
+  return r.enabled
+}
+
+/** 由规则生成一条流水数据（不含 id/recurringId）；账户/分类无效返回 null */
+function buildRecurringRecord(rule, date) {
+  const amount = Math.round((Number(rule.amount) || 0) * 100) / 100
+  if (amount <= 0) return null
+  const note = rule.note || `${rule.name}（自动记账）`
+  if (rule.type === 'transfer') {
+    if (!rule.fromAccountId || !rule.toAccountId) return null
+    if (rule.fromAccountId === rule.toAccountId) return null
+    const ids = new Set(state.accounts.map(a => a.id))
+    if (!ids.has(rule.fromAccountId) || !ids.has(rule.toAccountId)) return null
+    return { type: 'transfer', amount, fromAccountId: rule.fromAccountId, toAccountId: rule.toAccountId, note, date, time: '00:00:00', images: [] }
+  }
+  const ids = new Set(state.accounts.map(a => a.id))
+  if (!ids.has(rule.accountId)) return null
+  return { type: rule.type, amount, categoryId: rule.categoryId, accountId: rule.accountId, note, date, time: '00:00:00', images: [] }
+}
+
+/**
+ * 执行所有启用的周期规则：补记 lastRun 之后、今天（含）之前所有到期流水。
+ * 幂等：同一规则同一日期已存在流水则跳过，不会重复生成。
+ * @returns {{count:number, items:Array}} 本次生成笔数与明细（用于提示）
+ */
+export function runRecurring() {
+  const t = today()
+  const items = []
+  for (const rule of state.recurring) {
+    if (!rule.enabled) continue
+    const due = occurrencesUpTo(rule, t).filter(d => !rule.lastRun || d > rule.lastRun)
+    if (!due.length) continue
+    let progressed = rule.lastRun || ''
+    for (const d of due) {
+      // 幂等：同规则同日期已生成过则只推进 lastRun，不再生成
+      if (state.records.some(r => r.recurringId === rule.id && r.date === d)) {
+        progressed = d
+        continue
+      }
+      const payload = buildRecurringRecord(rule, d)
+      if (!payload) continue
+      addRecord({ ...payload, recurringId: rule.id })
+      items.push({ date: d, name: rule.name, type: rule.type, amount: rule.amount })
+      progressed = d
+    }
+    if (progressed) rule.lastRun = progressed
+  }
+  return { count: items.length, items }
+}
+
+/** 规则频率的中文描述（如「每月 1 号」「每周一」「每 2 天」） */
+export function recurringDesc(rule) {
+  if (!rule) return ''
+  const it = rule.interval > 1 ? `${rule.interval} ` : ''
+  if (rule.freq === 'daily') return `每 ${it}天`
+  if (rule.freq === 'weekly') {
+    const [y, m, d] = rule.startDate.split('-').map(Number)
+    const dow = new Date(y, m - 1, d).getDay()
+    const names = ['日', '一', '二', '三', '四', '五', '六']
+    return `每${it}周${it ? '' : names[dow]}`
+  }
+  if (rule.freq === 'monthly') {
+    const day = Number(rule.startDate.slice(8))
+    return `每 ${it}月 ${day} 号`
+  }
+  const month = Number(rule.startDate.slice(5, 7))
+  const day = Number(rule.startDate.slice(8))
+  return `每 ${it}年 ${month}月${day}号`
 }
 
 /* ---------- 预算管理 ----------
