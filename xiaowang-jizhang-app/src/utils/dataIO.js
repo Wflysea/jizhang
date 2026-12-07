@@ -425,6 +425,8 @@ function normRecurring(row) {
   let freq = freqRaw
   const f = RECURRING_FREQS.find(x => x.id === freqRaw || x.name === freqRaw)
   if (f) freq = f.id
+  // 注意顺序：「工作日/每个工作日」必须先于 /日/ 判断，否则会被误判为每天
+  else if (/工作日|workday/.test(freqRaw)) freq = 'workday'
   else if (/天|日|daily/.test(freqRaw)) freq = 'daily'
   else if (/周|weekly/.test(freqRaw)) freq = 'weekly'
   else if (/月|monthly/.test(freqRaw)) freq = 'monthly'

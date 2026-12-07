@@ -366,6 +366,37 @@ console.log('周期记账：')
   ok('切回默认账本规则仍在', state.recurring.length === 1 && state.recurring[0].name === '默认账本规则')
   removeBook(nb.id)
   state.recurring = []
+
+  // —— 每个工作日（含法定节假日/调休）——
+  const { isWorkday } = await import('../src/data/holidays.js')
+  // 跳过春节假期：lastRun=1/27，1/28-2/4 放假，节后首个工作日 2/5
+  const rWd = addRecurring({ name: '工作日', type: 'expense', amount: 10, categoryId: 'food', accountId: 'a', freq: 'workday', interval: 1, startDate: '2025-01-24', lastRun: '2025-01-27' })
+  ok('workday 跳过春节假期→下次 2025-02-05', nextRunDate(rWd) === '2025-02-05')
+  // 调休上班的周末算工作日：1/26 周日调休上班
+  updateRecurring(rWd.id, { startDate: '2025-01-25', lastRun: '2025-01-24' })
+  ok('workday 认调休上班日→下次 2025-01-26（周日上班）', nextRunDate(rWd) === '2025-01-26')
+  // 普通周末跳过
+  updateRecurring(rWd.id, { startDate: '2025-01-02', lastRun: '2025-01-02' })
+  ok('workday 跳过周末→下次 2025-01-03（周五）', nextRunDate(rWd) === '2025-01-03')
+  // interval=2：每 2 个工作日一次
+  updateRecurring(rWd.id, { interval: 2, startDate: '2025-01-02', lastRun: '2025-01-02' })
+  ok('workday 每2个工作日→下次 2025-01-06', nextRunDate(rWd) === '2025-01-06')
+  // 跨年无数据年份（2028）降级为仅按周一至周五
+  updateRecurring(rWd.id, { interval: 1, startDate: '2028-01-03', lastRun: '2028-01-03' })
+  ok('workday 无数据年份兜底→下次 2028-01-04（周二）', nextRunDate(rWd) === '2028-01-04')
+  ok('节假日数据模块：放假日不为工作日', isWorkday('2025-01-29') === false)
+  ok('节假日数据模块：调休日算工作日', isWorkday('2025-01-26') === true)
+  // runRecurring 对 workday：补记的记录日期都必须是工作日，且幂等
+  updateRecurring(rWd.id, { startDate: '2025-01-02', lastRun: '' })
+  state.records = []
+  const wdRun = runRecurring()
+  const wdRecs = state.records.filter(x => x.recurringId === rWd.id)
+  ok('workday 补记生成了流水', wdRecs.length > 0)
+  ok('workday 补记日期全部是工作日', wdRecs.every(x => isWorkday(x.date)))
+  ok('workday 重复运行幂等（第二次 0 笔）', runRecurring().count === 0)
+  removeRecurring(rWd.id)
+  state.recurring = []
+  state.records = []
 }
 
 // ---- 冷启动恢复（防止 state 初始化期 TDZ 导致 localStorage 数据读不回）----

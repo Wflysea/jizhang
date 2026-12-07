@@ -2,7 +2,7 @@
 import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
 import {
   state, addRecurring, updateRecurring, removeRecurring, toggleRecurring,
-  nextRunDate, recurringDesc, runRecurring, accountName, today, money
+  nextRunDate, recurringDesc, runRecurring, accountName, today, money, HOLIDAY_DATA_YEARS
 } from '../store/ledger.js'
 import { getCategories } from '../data/categories.js'
 import { registerBack } from '../utils/back.js'
@@ -15,6 +15,12 @@ const sortedRules = computed(() =>
 )
 
 const enabledCount = computed(() => state.recurring.filter(r => r.enabled).length)
+
+/* 法定节假日数据覆盖年份（超出范围的工作日规则降级为仅跳过周末） */
+const holidayYearText = computed(() => {
+  if (!HOLIDAY_DATA_YEARS.length) return ''
+  return `${HOLIDAY_DATA_YEARS[0]}-${HOLIDAY_DATA_YEARS[HOLIDAY_DATA_YEARS.length - 1]}`
+})
 
 /* ---------- 新增 / 编辑 弹层 ---------- */
 const showForm = ref(false)
@@ -145,7 +151,7 @@ onUnmounted(() => { if (unreg) unreg() })
     </header>
 
     <p class="intro">
-      设置后每次打开 App 会自动补记到期账目（如每月房租、每周固定开销）。共 <b>{{ state.recurring.length }}</b> 条规则，<b>{{ enabledCount }}</b> 条启用中。
+      设置后每次打开 App 会自动补记到期账目（如每月房租、每个工作日午餐补贴）。共 <b>{{ state.recurring.length }}</b> 条规则，<b>{{ enabledCount }}</b> 条启用中。
     </p>
 
     <button v-if="state.recurring.length" class="run-btn" @click="doRun">▶ 立即补记到期账目</button>
@@ -248,6 +254,7 @@ onUnmounted(() => { if (unreg) unreg() })
             <label>频率</label>
             <div class="freq-grid">
               <button :class="{ on: form.freq === 'daily' }" @click="form.freq = 'daily'">每天</button>
+              <button :class="{ on: form.freq === 'workday' }" @click="form.freq = 'workday'">工作日</button>
               <button :class="{ on: form.freq === 'weekly' }" @click="form.freq = 'weekly'">每周</button>
               <button :class="{ on: form.freq === 'monthly' }" @click="form.freq = 'monthly'">每月</button>
               <button :class="{ on: form.freq === 'yearly' }" @click="form.freq = 'yearly'">每年</button>
@@ -256,11 +263,11 @@ onUnmounted(() => { if (unreg) unreg() })
 
           <div class="field row">
             <div class="half">
-              <label>每几次</label>
+              <label>{{ form.freq === 'workday' ? '每几个工作日' : '每几次' }}</label>
               <input v-model.number="form.interval" type="number" min="1" max="99" inputmode="numeric" />
             </div>
             <div class="half">
-              <label>首次/基准日期</label>
+              <label>{{ form.freq === 'workday' ? '起始日期' : '首次/基准日期' }}</label>
               <input v-model="form.startDate" type="date" />
             </div>
           </div>
@@ -272,7 +279,12 @@ onUnmounted(() => { if (unreg) unreg() })
 
           <p v-if="formErr" class="form-err">{{ formErr }}</p>
           <p class="hint">
-            按「首次/基准日期」推算节奏：每月取该日（遇小月自动顺延到月末），每周取该日星期。<br />
+            <template v-if="form.freq === 'workday'">
+              「工作日」按国务院法定节假日安排判断：跳过周末与法定假日，调休上班的周末照常记账（数据覆盖 {{ holidayYearText }}，超出年份按周一至周五判断）。<br />
+            </template>
+            <template v-else>
+              按「首次/基准日期」推算节奏：每月取该日（遇小月自动顺延到月末），每周取该日星期。<br />
+            </template>
             App 每次打开会自动补记从上次执行日到今天之间所有到期的账目。
           </p>
         </div>
@@ -383,9 +395,9 @@ onUnmounted(() => { if (unreg) unreg() })
 }
 .cat.on { background: var(--brand-light); color: var(--brand-dark); font-weight: 600; }
 
-.freq-grid { display: flex; gap: 8px; }
+.freq-grid { display: flex; flex-wrap: wrap; gap: 8px; }
 .freq-grid button {
-  flex: 1; padding: 8px 0; border-radius: 10px; font-size: 14px;
+  flex: 1 1 60px; min-width: 60px; padding: 8px 0; border-radius: 10px; font-size: 14px;
   background: var(--bg); color: var(--text-2);
 }
 .freq-grid button.on { background: var(--brand); color: #fff; font-weight: 600; }

@@ -2,6 +2,7 @@ import { reactive, computed, watch } from 'vue'
 import {
   getCategory, ACCOUNT_GROUPS, DEFAULT_ACCOUNTS, normalizeGroupId
 } from '../data/categories.js'
+import { isWorkday, HOLIDAY_YEARS } from '../data/holidays.js'
 
 /** 金额格式化：1234.5 → 1,234.50 */
 export function money(n) {
@@ -23,10 +24,14 @@ const DATA_KEYS = [STORAGE_KEY, ACCOUNT_KEY, TEMPLATE_KEY, BUDGET_KEY, RECURRING
  *  否则 loadRecurring→normalizeRule 在模块顶层执行时访问会触发 TDZ 报错，导致规则加载为空。 */
 export const RECURRING_FREQS = [
   { id: 'daily', name: '每天' },
+  { id: 'workday', name: '每个工作日' },
   { id: 'weekly', name: '每周' },
   { id: 'monthly', name: '每月' },
   { id: 'yearly', name: '每年' }
 ]
+
+/** 法定节假日数据覆盖年份（供 UI 提示，超出范围降级为仅跳过周末） */
+export const HOLIDAY_DATA_YEARS = HOLIDAY_YEARS
 
 /** 账本数据键：默认账本用旧键，其余账本加 __<id> 后缀，做到数据独立 */
 function dataKey(base, bookId) {
@@ -1001,11 +1006,32 @@ export function normalizeRule(row) {
   return r
 }
 
+/**
+ * 从 startDate（含）起第 n 个「工作日周期」的日期。
+ * 每 interval 个工作日算一次；第 0 次为 startDate 起第一个工作日（startDate 本身是工作日即当天）。
+ * 逐日推进（跳过周末/法定节假日、认调休上班日），带硬上限防失控。
+ */
+function nthWorkday(startDate, n, interval) {
+  const need = n * interval
+  let d = startDate
+  let wd = 0
+  const maxDays = Math.min(100000, Math.max(366, (need + 1) * 8) + 400)
+  for (let i = 0; i < maxDays; i++) {
+    if (isWorkday(d)) {
+      if (wd === need) return d
+      wd++
+    }
+    d = dateAddDays(d, 1)
+  }
+  return ''
+}
+
 /** 第 n 次（n 从 0 起）应执行的日期 */
 function occurrenceAt(rule, n) {
   const [sy, sm, sd] = rule.startDate.split('-').map(Number)
   const step = rule.interval
   if (rule.freq === 'daily') return dateAddDays(rule.startDate, n * step)
+  if (rule.freq === 'workday') return nthWorkday(rule.startDate, n, step)
   if (rule.freq === 'weekly') return dateAddDays(rule.startDate, n * step * 7)
   if (rule.freq === 'monthly') {
     const total = (sm - 1) + n * step
@@ -1022,6 +1048,20 @@ function occurrenceAt(rule, n) {
 function occurrencesUpTo(rule, endDate) {
   if (!rule.startDate || rule.startDate > endDate) return []
   const out = []
+  // 工作日频率逐日推进一次即可收集全部，避免对每个 n 都从头数（O(n²)）
+  if (rule.freq === 'workday') {
+    let d = rule.startDate
+    let wd = 0
+    let guard = 0
+    while (d <= endDate && guard++ < 5000 && out.length < 5000) {
+      if (isWorkday(d)) {
+        if (wd % rule.interval === 0) out.push(d)
+        wd++
+      }
+      d = dateAddDays(d, 1)
+    }
+    return out
+  }
   for (let n = 0; n < 5000; n++) {
     const ds = occurrenceAt(rule, n)
     if (ds > endDate) break
@@ -1127,6 +1167,7 @@ export function recurringDesc(rule) {
   if (!rule) return ''
   const it = rule.interval > 1 ? `${rule.interval} ` : ''
   if (rule.freq === 'daily') return `每 ${it}天`
+  if (rule.freq === 'workday') return rule.interval > 1 ? `每 ${rule.interval} 个工作日` : '每个工作日'
   if (rule.freq === 'weekly') {
     const [y, m, d] = rule.startDate.split('-').map(Number)
     const dow = new Date(y, m - 1, d).getDay()
