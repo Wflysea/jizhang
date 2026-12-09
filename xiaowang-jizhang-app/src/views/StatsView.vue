@@ -1,6 +1,6 @@
 <script setup>
 import { ref, computed } from 'vue'
-import { state, categoryStats, monthSummary, trend, shiftMonth, nowMonth } from '../store/ledger.js'
+import { state, categoryStats, monthSummary, trend, shiftMonth, nowMonth, openChartDetail } from '../store/ledger.js'
 
 const type = ref('expense')
 const money = n => n.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
@@ -23,6 +23,15 @@ const segments = computed(() => {
 })
 
 const maxTrend = computed(() => Math.max(1, ...trend.value.flatMap(t => [t.income, t.expense])))
+
+/** 点击分类（扇区 / 图例 / 排行）→ 查看该分类本月明细 */
+function openCat(s) {
+  openChartDetail({ type: type.value, month: state.month, categoryId: s.id })
+}
+/** 点击整月或趋势柱 → 查看对应月份、对应收支类型的明细 */
+function openMonth(m = state.month, t = type.value) {
+  openChartDetail({ type: t, month: m })
+}
 </script>
 
 <template>
@@ -46,11 +55,13 @@ const maxTrend = computed(() => Math.max(1, ...trend.value.flatMap(t => [t.incom
           <circle cx="80" cy="80" :r="R" fill="none" stroke="#F2F3F5" stroke-width="26" />
           <circle
             v-for="s in segments" :key="s.id"
+            class="pie-seg"
             cx="80" cy="80" :r="R" fill="none"
             :stroke="s.color" stroke-width="26"
             :stroke-dasharray="`${s.len} ${C - s.len}`"
             :stroke-dashoffset="-s.offset"
             transform="rotate(-90 80 80)"
+            @click="openCat(s)"
           />
         </svg>
         <div class="pie-center">
@@ -60,19 +71,20 @@ const maxTrend = computed(() => Math.max(1, ...trend.value.flatMap(t => [t.incom
       </div>
 
       <div class="legend">
-        <div v-for="s in stats.slice(0, 5)" :key="s.id" class="lg">
+        <div v-for="s in stats.slice(0, 5)" :key="s.id" class="lg clickable" @click="openCat(s)">
           <i :style="{ background: s.color }"></i>
           <span class="lg-name">{{ s.icon }} {{ s.name }}</span>
           <span class="lg-pct">{{ (s.percent * 100).toFixed(1) }}%</span>
         </div>
         <p v-if="!stats.length" class="no-data">本月暂无数据</p>
+        <button v-else class="view-all" @click="openMonth()">查看本月全部明细 ›</button>
       </div>
     </div>
 
     <!-- 分类排行 -->
-    <div class="section-title">分类排行</div>
+    <div class="section-title">分类排行 <span class="stat-hint">点击任一分类看明细</span></div>
     <div class="card">
-      <div v-for="s in stats" :key="s.id" class="rank">
+      <div v-for="s in stats" :key="s.id" class="rank clickable" @click="openCat(s)">
         <span class="rk-ico">{{ s.icon }}</span>
         <div class="rk-body">
           <div class="rk-top">
@@ -92,10 +104,10 @@ const maxTrend = computed(() => Math.max(1, ...trend.value.flatMap(t => [t.incom
       <div class="chart">
         <div v-for="t in trend" :key="t.month" class="col">
           <div class="bars">
-            <div class="b in" :style="{ height: (t.income / maxTrend * 100) + '%' }"
-                 :title="`收 ${money(t.income)}`"></div>
-            <div class="b out" :style="{ height: (t.expense / maxTrend * 100) + '%' }"
-                 :title="`支 ${money(t.expense)}`"></div>
+            <div class="b in clickable" :style="{ height: (t.income / maxTrend * 100) + '%' }"
+                 :title="`收 ${money(t.income)}（点击查看明细）`" @click="openMonth(t.month, 'income')"></div>
+            <div class="b out clickable" :style="{ height: (t.expense / maxTrend * 100) + '%' }"
+                 :title="`支 ${money(t.expense)}（点击查看明细）`" @click="openMonth(t.month, 'expense')"></div>
           </div>
           <span class="x">{{ t.label }}</span>
         </div>
@@ -124,12 +136,18 @@ const maxTrend = computed(() => Math.max(1, ...trend.value.flatMap(t => [t.incom
 .pie-card { display: flex; align-items: center; gap: 12px; }
 .pie-wrap { position: relative; width: 140px; height: 140px; flex-shrink: 0; }
 .pie { width: 100%; height: 100%; }
+/* 中心文字不拦截环形扇区的点击 */
 .pie-center {
   position: absolute; inset: 0; display: flex; flex-direction: column;
-  align-items: center; justify-content: center; gap: 2px;
+  align-items: center; justify-content: center; gap: 2px; pointer-events: none;
 }
 .pc-lab { font-size: 13px; color: var(--text-3); }
 .pc-val { font-size: 17px; font-weight: 600; }
+.pie-seg { cursor: pointer; transition: stroke-width .15s ease; }
+.pie-seg:active { stroke-width: 31; }
+.clickable { cursor: pointer; }
+.lg.clickable:active, .rank.clickable:active { opacity: .5; }
+.view-all { align-self: flex-start; font-size: 12px; color: var(--brand); padding: 2px 0 0; }
 
 .legend { flex: 1; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .lg { display: flex; align-items: center; gap: 6px; font-size: 14px; }
@@ -138,6 +156,7 @@ const maxTrend = computed(() => Math.max(1, ...trend.value.flatMap(t => [t.incom
 .lg-pct { color: var(--text); font-weight: 500; }
 .no-data { font-size: 14px; color: var(--text-3); text-align: center; padding: 12px 0; }
 
+.stat-hint { font-size: 12px; font-weight: 400; color: var(--text-3); margin-left: 6px; }
 .rank { display: flex; align-items: center; gap: 10px; padding: 8px 0; }
 .rk-ico { font-size: 17px; width: 22px; text-align: center; }
 .rk-body { flex: 1; min-width: 0; }
@@ -150,7 +169,7 @@ const maxTrend = computed(() => Math.max(1, ...trend.value.flatMap(t => [t.incom
 .chart { display: flex; align-items: flex-end; justify-content: space-between; height: 130px; padding: 0 4px; }
 .col { flex: 1; display: flex; flex-direction: column; align-items: center; height: 100%; }
 .bars { flex: 1; width: 100%; display: flex; align-items: flex-end; justify-content: center; gap: 3px; }
-.b { width: 9px; border-radius: 3px 3px 0 0; min-height: 2px; }
+.b { width: 9px; border-radius: 3px 3px 0 0; min-height: 2px; cursor: pointer; }
 .b.in { background: var(--income); }
 .b.out { background: var(--expense); }
 .x { font-size: 11px; color: var(--text-3); margin-top: 5px; }

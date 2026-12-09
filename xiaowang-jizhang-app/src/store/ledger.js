@@ -211,7 +211,9 @@ export const state = reactive({
   /** 账本管理全屏页是否打开 */
   bookOpen: false,
   /** 周期记账管理全屏页是否打开 */
-  recurringOpen: false
+  recurringOpen: false,
+  /** 图表点击后的详情筛选：null | { type:'expense'|'income', month:'YYYY-MM', categoryId:string|null } */
+  chartDetail: null
 })
 
 /** 明细页可选的时间范围 */
@@ -438,6 +440,46 @@ export const trend = computed(() => {
     out.push({ month: m, label: `${Number(m.split('-')[1])}月`, income, expense })
   }
   return out
+})
+
+/* ---------- 图表详情：点击图表查看对应流水 ---------- */
+/**
+ * 打开图表详情。筛选维度 = 月份 + 收支类型 + 可选分类（categoryId 为空表示全部）。
+ * 只接受合法参数，避免异常筛选条件污染界面。
+ */
+export function openChartDetail(filter) {
+  if (!filter || !['expense', 'income'].includes(filter.type) || !/^\d{4}-\d{2}$/.test(filter.month || '')) return
+  state.chartDetail = {
+    type: filter.type,
+    month: filter.month,
+    categoryId: filter.categoryId || null
+  }
+}
+/** 关闭图表详情 */
+export function closeChartDetail() { state.chartDetail = null }
+
+/** 详情流水：按日分组；统计口径与图表一致（排除转账、余额调整/期初余额、已封存流水） */
+export const chartDetailGroups = computed(() => {
+  const d = state.chartDetail
+  if (!d) return []
+  const cut = closedCut()
+  const list = state.records
+    .filter(r => !isClosed(r, cut))
+    .filter(r => !isNonCountable(r))
+    .filter(r => r.type === d.type && r.date.slice(0, 7) === d.month)
+    .filter(r => !d.categoryId || r.categoryId === d.categoryId)
+    .sort((a, b) => (a.date === b.date ? tsOf(b) - tsOf(a) : (a.date < b.date ? 1 : -1)))
+  return groupByDay(list)
+})
+
+/** 详情汇总：笔数与合计金额 */
+export const chartDetailSummary = computed(() => {
+  let count = 0, amount = 0
+  for (const g of chartDetailGroups.value) {
+    count += g.items.length
+    for (const r of g.items) amount += r.amount
+  }
+  return { count, amount: Math.round(amount * 100) / 100 }
 })
 
 /** 二级：每个具体账号的余额与流水笔数（含转账转入 / 转出） */

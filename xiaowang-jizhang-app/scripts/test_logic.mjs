@@ -399,6 +399,45 @@ console.log('周期记账：')
   state.records = []
 }
 
+// ---- 图表点击详情：按月份 / 收支类型 / 分类筛选 ----
+console.log('图表详情：')
+{
+  const { openChartDetail, closeChartDetail, chartDetailGroups, chartDetailSummary } = ledger
+  state.records = [
+    { id: 'g1', type: 'expense', amount: 100, categoryId: 'food', accountId: 'a', note: '午餐', date: '2026-05-03', createdAt: 1 },
+    { id: 'g2', type: 'expense', amount: 50,  categoryId: 'food', accountId: 'a', note: '晚餐', date: '2026-05-05', createdAt: 2 },
+    { id: 'g3', type: 'expense', amount: 200, categoryId: 'transport', accountId: 'a', note: '', date: '2026-05-06', createdAt: 3 },
+    { id: 'g4', type: 'income',  amount: 1000, categoryId: 'salary', accountId: 'a', note: '工资', date: '2026-05-10', createdAt: 4 },
+    { id: 'g5', type: 'expense', amount: 999, categoryId: 'food', accountId: 'a', note: '上月', date: '2026-04-30', createdAt: 5 },
+    { id: 'g6', type: 'expense', amount: 300, categoryId: 'adjust_e', accountId: 'a', note: '调整', date: '2026-05-07', adjust: true, createdAt: 6 },
+    { id: 'g7', type: 'transfer', amount: 400, fromAccountId: 'a', toAccountId: 'b', note: '', date: '2026-05-08', createdAt: 7 }
+  ]
+
+  openChartDetail({ type: 'expense', month: '2026-05', categoryId: 'food' })
+  ok('详情按分类筛选：2 笔', chartDetailGroups.value.length === 2)
+  ok('详情合计金额=150', chartDetailSummary.value.amount === 150)
+  ok('详情笔数=2', chartDetailSummary.value.count === 2)
+  ok('详情不含其他月份', chartDetailGroups.value.every(g => g.date.startsWith('2026-05')))
+  ok('详情不含转账', chartDetailGroups.value.every(g => g.items.every(r => r.type !== 'transfer')))
+  ok('详情不含余额调整', chartDetailGroups.value.every(g => g.items.every(r => !r.adjust)))
+
+  openChartDetail({ type: 'expense', month: '2026-05' })
+  ok('整月支出合计=350', chartDetailSummary.value.amount === 350)
+  ok('整月支出排除余额调整 300', !chartDetailGroups.value.some(g => g.items.some(r => r.amount === 300)))
+
+  openChartDetail({ type: 'income', month: '2026-05' })
+  ok('整月收入合计=1000', chartDetailSummary.value.amount === 1000)
+
+  openChartDetail({ type: 'bad', month: '2026-05' })
+  ok('非法收支类型被拒绝（保留原筛选）', state.chartDetail.type === 'income')
+  openChartDetail({ type: 'expense', month: 'bad' })
+  ok('非法月份被拒绝', state.chartDetail.type === 'income')
+
+  closeChartDetail()
+  ok('关闭详情后无筛选、无流水', state.chartDetail === null && chartDetailGroups.value.length === 0)
+  state.records = []
+}
+
 // ---- 冷启动恢复（防止 state 初始化期 TDZ 导致 localStorage 数据读不回）----
 // 这是本 bug 的回归测试：RECURRING_FREQS 曾因声明在 state 之后，冷启动时访问触发 TDZ，
 // 被 loadRecurring 的 try/catch 吞掉后返回空数组，导致规则"消失"（数据其实还在 localStorage）。

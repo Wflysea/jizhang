@@ -10,6 +10,7 @@ import MineView from './views/MineView.vue'
 import BudgetView from './views/BudgetView.vue'
 import BookView from './views/BookView.vue'
 import RecurringView from './views/RecurringView.vue'
+import ChartDetailView from './views/ChartDetailView.vue'
 import { state, openAdd, runRecurring } from './store/ledger.js'
 import { handleBack } from './utils/back.js'
 
@@ -58,13 +59,16 @@ onMounted(() => {
 
     <TabBar v-model="tab" @add="openAdd('expense')" />
 
-    <AddSheet v-if="state.editing" />
-
     <div v-if="state.budgetOpen" class="overlay"><BudgetView /></div>
 
     <div v-if="state.bookOpen" class="overlay"><BookView /></div>
 
     <div v-if="state.recurringOpen" class="overlay"><RecurringView /></div>
+
+    <div v-if="state.chartDetail" class="overlay"><ChartDetailView /></div>
+
+    <!-- 编辑弹层放在所有全屏页之后：同为 z-index:100 时后出现的覆盖在上层 -->
+    <AddSheet v-if="state.editing" />
 
     <div v-if="recurringTip" class="recurring-tip">{{ recurringTip }}</div>
     <div v-if="exitTip" class="exit-tip">{{ exitTip }}</div>

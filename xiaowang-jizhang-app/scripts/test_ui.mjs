@@ -123,6 +123,45 @@ try {
   const balText = await evalIn(`document.body.innerText`)
   ok('账户页余额承接（现金 200）', /现金[\s\S]*200/.test(balText))
 
+  // ---- 图表点击查看详情 ----
+  await evalIn(`(() => {
+    const d = new Date()
+    const m = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0')
+    const rec = [
+      {id:'c1',type:'expense',amount:88,categoryId:'food',accountId:'a',note:'图表测试午餐',date:m+'-02',createdAt:1},
+      {id:'c2',type:'expense',amount:12,categoryId:'food',accountId:'a',note:'图表测试早餐',date:m+'-03',createdAt:2},
+      {id:'c3',type:'income',amount:5000,categoryId:'salary',accountId:'a',note:'图表测试工资',date:m+'-05',createdAt:3}
+    ]
+    localStorage.setItem('xwj_records_v1', JSON.stringify(rec))
+    return true
+  })()`)
+  await evalIn(`location.href = 'http://localhost:4173/?tab=stats'`)
+  await sleep(2200)
+  ok('图表页渲染可点击的分类排行', await evalIn(`document.querySelectorAll('.rank.clickable').length >= 1`))
+  ok('图表页提供「查看本月全部明细」入口', await evalIn(`!!document.querySelector('.view-all')`))
+  await evalIn(`(() => { const el=document.querySelector('.rank.clickable'); el && el.dispatchEvent(new MouseEvent('click',{bubbles:true})); return true })()`)
+  await sleep(500)
+  ok('点击分类排行打开详情', await evalIn(`!!document.querySelector('.chart-detail')`))
+  const dText = await evalIn(`document.querySelector('.chart-detail') ? document.querySelector('.chart-detail').innerText : ''`)
+  ok('详情标题显示分类名', /餐饮/.test(dText))
+  ok('详情展示对应 2 笔流水', await evalIn(`document.querySelectorAll('.chart-detail .item').length === 2`))
+  ok('详情合计金额=100.00', /100\.00/.test(dText))
+  // 详情内点击记录 → 编辑弹层需盖在详情之上
+  await evalIn(`(() => { const el=document.querySelector('.chart-detail .item'); el && el.dispatchEvent(new MouseEvent('click',{bubbles:true})); return true })()`)
+  await sleep(500)
+  ok('详情内点击记录打开编辑弹层', await evalIn(`!!document.querySelector('.sheet')`))
+  await evalIn(`(() => { const b=document.querySelector('.sheet .close'); b && b.dispatchEvent(new MouseEvent('click',{bubbles:true})); return true })()`)
+  await sleep(400)
+  ok('编辑弹层可正常关闭（层级正确）', await evalIn(`!document.querySelector('.sheet')`))
+  await evalIn(`(() => { const b=document.querySelector('.chart-detail .back'); b && b.dispatchEvent(new MouseEvent('click',{bubbles:true})); return true })()`)
+  await sleep(400)
+  ok('返回关闭详情', await evalIn(`!document.querySelector('.chart-detail')`))
+  // 趋势柱：点最后一个月（当前月）的收入柱
+  await evalIn(`(() => { const cols=document.querySelectorAll('.col'); const col=cols[cols.length-1]; const b=col && col.querySelector('.b.in'); b && b.dispatchEvent(new MouseEvent('click',{bubbles:true})); return true })()`)
+  await sleep(500)
+  const trendText = await evalIn(`document.querySelector('.chart-detail') ? document.querySelector('.chart-detail').innerText : ''`)
+  ok('点击趋势柱打开对应月份收入详情', /收入明细/.test(trendText) && /5,000\.00/.test(trendText))
+
   ok('无运行时错误', errors.length === 0)
   if (errors.length) console.log('  控制台错误：', errors.slice(0, 5))
 } catch (e) {
