@@ -142,12 +142,18 @@ console.log('记账时间精确到秒：')
   openEdit('old')
   ok('openEdit 旧记录 time 由 createdAt 回推', state.editing.time === '09:08:07')
 
-  // duplicateRecord 复制为今天并记录当前时间
+  // duplicateRecord 复制为今天的草稿：金额默认 0，不立即写入流水
   state.records = []
   addRecord({ type: 'expense', amount: 9, categoryId: 'food', accountId: 'a', date: '2024-05-01', time: '10:00:00' })
-  const cid = duplicateRecord(state.records[0].id)
-  ok('复制记录日期取今天', state.records.find(r => r.id === cid).date === todayStr())
-  ok('复制记录带 time（HH:MM:SS）', /^\d{2}:\d{2}:\d{2}$/.test(state.records.find(r => r.id === cid).time))
+  ok('复制成功', duplicateRecord(state.records[0].id) === true)
+  ok('复制草稿日期取今天', state.editing.date === todayStr())
+  ok('复制草稿带 time（HH:MM:SS）', /^\d{2}:\d{2}:\d{2}$/.test(state.editing.time))
+  ok('复制草稿金额默认为 0', state.editing.amount === '0')
+  ok('复制沿用原分类/账户', state.editing.categoryId === 'food' && state.editing.accountId === 'a')
+  ok('复制不立即写入流水（取消无残留）', state.records.length === 1 && state.records[0].amount === 9)
+  state.editing.amount = '12'
+  ok('填写金额后保存成功', saveEditing() === true)
+  ok('保存后才新增 12 元流水', state.records.length === 2 && state.records.some(r => r.amount === 12))
 }
 
 function todayStr() {

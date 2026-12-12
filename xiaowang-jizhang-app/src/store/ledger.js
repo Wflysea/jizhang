@@ -740,14 +740,35 @@ export function openEdit(id) {
   }
 }
 
-/** 复制一条记录：金额/分类/账户/备注不变，日期取今天，时间取当前 */
+/**
+ * 复制一条记录：分类/账户/备注等字段沿用原记录，日期取今天、时间取当前，
+ * 但金额清空为 0（界面显示为 0），等用户输入新金额后再保存。
+ * 这里只生成编辑草稿、不立即写入流水，取消编辑不会留下 0 元空记录。
+ */
 export function duplicateRecord(id) {
   const r = state.records.find(x => x.id === id)
   if (!r) return null
-  const newId = `${Date.now()}_${seq++}_copy`
-  state.records.unshift({ ...r, id: newId, createdAt: Date.now(), date: today(), time: nowTime() })
+  const draft = {
+    id: null,
+    type: r.type,
+    amount: '0',
+    note: r.note || '',
+    date: today(),
+    time: nowTime(),
+    images: r.images ? [...r.images] : []
+  }
+  if (r.type === 'transfer') {
+    draft.fromAccountId = r.fromAccountId
+    draft.toAccountId = r.toAccountId
+  } else {
+    draft.categoryId = r.categoryId
+    draft.accountId = r.accountId
+    if (r.adjust) draft.adjust = true
+    if (r.carryover) draft.carryover = true
+  }
+  state.editing = draft
   state.month = today().slice(0, 7)
-  return newId
+  return true
 }
 
 /** 默认选中账号：优先微信零钱，缺失时取第一个账号；无账号时为空（需用户先添加） */

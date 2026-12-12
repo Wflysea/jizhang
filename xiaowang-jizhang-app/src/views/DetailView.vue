@@ -127,12 +127,11 @@ function toast(msg) {
   toastTimer = setTimeout(() => { toastMsg.value = '' }, 1600)
 }
 
-/** 复制：生成今天的新记录后直接进入编辑状态，方便改金额 / 账户 / 日期 */
+/** 复制：沿用分类/账户/备注生成今天的草稿，金额默认 0，等待输入新金额 */
 function actCopy(r) {
-  const id = duplicateRecord(r.id)
+  const ok = duplicateRecord(r.id)
   closeSwipe()
-  if (!id) { toast('复制失败'); return }
-  openEdit(id)
+  if (!ok) { toast('复制失败'); return }
 }
 
 function actEdit(r) {

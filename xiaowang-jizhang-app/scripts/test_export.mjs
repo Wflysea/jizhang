@@ -14,9 +14,17 @@ const chrome = spawn('/usr/bin/chromium', [
   `--remote-debugging-port=${PORT}`, `--user-data-dir=/tmp/cr-${PORT}`,
   'about:blank'
 ], { stdio: 'ignore' })
-await sleep(1800)
+/* 慢启动环境下固定等待不稳，轮询直到调试端口就绪 */
+let list = null
+for (let i = 0; i < 50; i++) {
+  await sleep(400)
+  try {
+    const j = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json()
+    if (Array.isArray(j) && j.length) { list = j; break }
+  } catch (e) { /* 尚未就绪 */ }
+}
+if (!list) throw new Error(`浏览器调试端口未就绪（端口 ${PORT}）`)
 
-const list = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json()
 const wsUrl = (list.find(t => t.type === 'page') || list[0]).webSocketDebuggerUrl
 const ws = new WebSocket(wsUrl)
 let id = 0

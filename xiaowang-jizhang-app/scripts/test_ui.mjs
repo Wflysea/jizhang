@@ -15,9 +15,18 @@ const chrome = spawn('/usr/bin/chromium', [
   `--remote-debugging-port=${PORT}`, `--user-data-dir=/tmp/cr-${PORT}`,
   'about:blank'
 ], { stdio: 'ignore' })
-await sleep(1800)
+/* 等待浏览器调试端口就绪（固定 sleep 在慢启动环境下容易失败） */
+let list = null
+for (let i = 0; i < 20; i++) {
+  await sleep(400)
+  try {
+    const r = await fetch(`http://127.0.0.1:${PORT}/json`)
+    const j = await r.json()
+    if (Array.isArray(j) && j.length) { list = j; break }
+  } catch (e) { /* 尚未就绪，继续等 */ }
+}
+if (!list) throw new Error('浏览器调试端口未就绪')
 
-const list = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json()
 const page0 = list.find(t => t.type === 'page') || list[0]
 const wsUrl = page0.webSocketDebuggerUrl
 
@@ -59,12 +68,19 @@ ws.addEventListener('message', e => {
 })
 
 await cdp('Page.navigate', { url: URL })
-await sleep(2000)
 
 async function evalIn(expr) {
   const r = await cdp('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true })
   if (r.exceptionDetails) throw new Error('EVAL ERR: ' + JSON.stringify(r.exceptionDetails))
   return r.result.value
+}
+
+/* 首次导航可能比固定等待慢：轮询直到 App 根节点真正渲染 */
+for (let i = 0; i < 30; i++) {
+  await sleep(300)
+  try {
+    if (await evalIn(`document.readyState === 'complete' && !!document.querySelector('.phone-frame')`)) break
+  } catch (e) { /* 页面切换中，忽略临时错误 */ }
 }
 
 const results = []
@@ -161,6 +177,23 @@ try {
   await sleep(500)
   const trendText = await evalIn(`document.querySelector('.chart-detail') ? document.querySelector('.chart-detail').innerText : ''`)
   ok('点击趋势柱打开对应月份收入详情', /收入明细/.test(trendText) && /5,000\.00/.test(trendText))
+
+  // ---- 复制记录：金额默认 0，取消不留空记录 ----
+  await evalIn(`location.href = 'http://localhost:4173/?tab=detail'`)
+  await sleep(2200)
+  const copyClicked = await evalIn(`(() => {
+    const b = document.querySelector('.act.copy')
+    if (!b) return false
+    b.dispatchEvent(new MouseEvent('click', {bubbles:true}))
+    return true
+  })()`)
+  await sleep(500)
+  ok('点击复制打开编辑草稿', copyClicked && await evalIn(`!!document.querySelector('.sheet')`))
+  ok('复制后金额显示为 0', await evalIn(`(() => { const a=document.querySelector('.sheet .amount'); return a && a.textContent === '0' })()`))
+  ok('复制时未写入额外空记录', await evalIn(`JSON.parse(localStorage.getItem('xwj_records_v1')||'[]').length === 3`))
+  await evalIn(`(() => { const b=document.querySelector('.sheet .close'); b && b.dispatchEvent(new MouseEvent('click',{bubbles:true})); return true })()`)
+  await sleep(400)
+  ok('取消复制后仍无空记录', await evalIn(`JSON.parse(localStorage.getItem('xwj_records_v1')||'[]').length === 3`))
 
   ok('无运行时错误', errors.length === 0)
   if (errors.length) console.log('  控制台错误：', errors.slice(0, 5))
