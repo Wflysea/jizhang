@@ -118,7 +118,7 @@ try {
     const orig = URL.createObjectURL
     URL.createObjectURL = (blob) => { captured = blob; return 'blob:captured' }
 
-    const r = dataIOMod.exportBackup(ledgerMod.accountBalances.value, { detailRow, byCategory, byMonth })
+    const r = await dataIOMod.exportBackup(ledgerMod.accountBalances.value, { detailRow, byCategory, byMonth })
     const fileResult = await r.file
     const bytes = captured ? new Uint8Array(await captured.arrayBuffer()) : null
     URL.createObjectURL = orig
@@ -180,6 +180,33 @@ try {
   })()`)
   const data = JSON.parse(ret)
   console.log('  导出/导入结果：', JSON.stringify(data))
+
+  // 纯 Excel（不含图片）导出→导入：.xlsx 也是 ZIP 格式，不能被误判为备份包
+  const plainRet = await evalIn(`(async () => {
+    const ledgerMod = await import('/src/store/ledger.js')
+    const dataIOMod = await import('/src/utils/dataIO.js')
+    const { state, accountName, transferText } = ledgerMod
+    state.accounts = [{id:'a',groupId:'financial',name:'现金'}]
+    state.records = [
+      {id:'p1',type:'expense',amount:12.5,categoryId:'food',accountId:'a',note:'无图',date:'2025-06-01',createdAt:1}
+    ]
+    state.budgets = []; state.recurring = []; state.templates = []
+    const detailRow = r => ({'日期':r.date,'类型':'支出','分类':'餐饮','金额':r.amount,'账户':'现金','备注':r.note||''})
+    let captured = null
+    const orig = URL.createObjectURL
+    URL.createObjectURL = b => { captured = b; return 'blob:x' }
+    const r = await dataIOMod.exportBackup(ledgerMod.accountBalances.value, { detailRow, byCategory:()=>[], byMonth:()=>[] })
+    await r.file
+    const bytes = captured ? new Uint8Array(await captured.arrayBuffer()) : null
+    URL.createObjectURL = orig
+    let parsed = null, err = ''
+    try { parsed = await dataIOMod.parseImportFile(new File([bytes], 'data.xlsx', {type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})) }
+    catch(e) { err = e.message }
+    return { name: r.name, zipped: r.zipped, err, records: parsed ? parsed.records.length : -1, source: parsed ? parsed.source : '' }
+  })()`)
+  const plain = typeof plainRet === 'string' ? JSON.parse(plainRet) : plainRet
+  ok('无图片时导出为 .xlsx（不打包）', plain.zipped === false && /\.xlsx$/.test(plain.name))
+  ok('纯 xlsx 可正常导入（不被误判为 ZIP 备份）', !plain.err && plain.records === 1 && plain.source === 'Excel')
 
   ok('导出为 ZIP（zipped=true）', data.zipped === true)
   ok('导出包含 1 张图片', data.images === 1)

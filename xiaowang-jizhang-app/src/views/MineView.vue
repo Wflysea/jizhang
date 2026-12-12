@@ -82,7 +82,7 @@ async function doExport(kind) {
   }
   busy.value = 'xlsx'
   try {
-    const r = exportBackup(accountBalances.value, { detailRow, byCategory, byMonth })
+    const r = await exportBackup(accountBalances.value, { detailRow, byCategory, byMonth })
     const res = await r.file
     let msg = exportToast(res, r.name)
     if (r.zipped) msg += `（含 ${r.images} 张凭证图片）`

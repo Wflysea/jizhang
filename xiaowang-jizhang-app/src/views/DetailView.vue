@@ -21,6 +21,21 @@ function toggle(id) {
 const RANGE_ICON = { today: '📅', week: '🗓️', month: '📆', year: '📈' }
 function boundsLabel(range) { return rangeBounds(range).label }
 
+/* 四个时间范围的汇总与分组一次性算好并缓存。
+ * 原实现在 v-for 模板里对每个范围调用 3~4 次 summaryOfRange/groupsOfRange，
+ * 每次都全量过滤+排序整张流水表；这里改为 computed，流水/月份变化时才重算。 */
+const rangeData = computed(() => {
+  const out = {}
+  for (const r of RANGES) {
+    out[r.id] = {
+      summary: summaryOfRange(r.id),
+      groups: groupsOfRange(r.id),
+      label: boundsLabel(r.id)
+    }
+  }
+  return out
+})
+
 /** 转账：以「转出 → 转入」形式展示；普通收支显示分类名 */
 function titleOf(r) {
   return r.type === 'transfer' ? '转账' : getCategory(r.type, r.categoryId).name
@@ -208,8 +223,8 @@ function actDel(r) {
           <span class="ico">{{ RANGE_ICON[r.id] }}</span>
           <span class="name">{{ r.name }}</span>
           <span class="sum">
-            <em class="expense">支 {{ money(summaryOfRange(r.id).expense) }}</em>
-            <em class="income">收 {{ money(summaryOfRange(r.id).income) }}</em>
+            <em class="expense">支 {{ money(rangeData[r.id].summary.expense) }}</em>
+            <em class="income">收 {{ money(rangeData[r.id].summary.income) }}</em>
           </span>
           <span class="chev"></span>
         </button>
@@ -222,10 +237,10 @@ function actDel(r) {
             <span class="month">{{ state.month.replace('-', '年') }}月</span>
             <button :disabled="isCurrent" @click="!isCurrent && (state.month = shiftMonth(state.month, 1))">›</button>
           </div>
-          <div v-else class="range-label">{{ boundsLabel(r.id) }}</div>
+          <div v-else class="range-label">{{ rangeData[r.id].label }}</div>
 
-          <template v-if="groupsOfRange(r.id).length">
-            <div v-for="g in groupsOfRange(r.id)" :key="g.date" class="day">
+          <template v-if="rangeData[r.id].groups.length">
+            <div v-for="g in rangeData[r.id].groups" :key="g.date" class="day">
               <div class="day-head">
                 <span class="d">{{ g.date.slice(8) }}日 {{ weekday(g.date) }}</span>
                 <span class="s">
@@ -276,8 +291,8 @@ function actDel(r) {
               <span class="lab">结余</span>
               <span
                 class="bal amount-font"
-                :class="summaryOfRange(r.id).balance >= 0 ? 'pos' : 'neg'"
-              >{{ money(summaryOfRange(r.id).balance) }}</span>
+                :class="rangeData[r.id].summary.balance >= 0 ? 'pos' : 'neg'"
+              >{{ money(rangeData[r.id].summary.balance) }}</span>
             </div>
           </template>
 

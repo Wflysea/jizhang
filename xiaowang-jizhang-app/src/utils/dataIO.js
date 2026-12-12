@@ -7,7 +7,6 @@
  *
  * 导出的表格可直接改完再导回，账户表与流水表少了也能单独导入。
  */
-import * as XLSX from 'xlsx'
 import { state, accountName, RECURRING_FREQS, recurringDesc } from '../store/ledger.js'
 import { ACCOUNT_GROUPS, getCategories, getCategory, normalizeGroupId, EXPENSE_CATEGORIES } from '../data/categories.js'
 import { exportFile } from './fileExport.js'
@@ -20,6 +19,24 @@ function stamp() {
   const d = new Date()
   const p = n => String(n).padStart(2, '0')
   return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}`
+}
+
+/* xlsx 体积较大（约 7MB 源码 / 数百 KB 产物），仅在导入导出时按需加载，
+ * 避免拖慢 App 首屏。首次调用后缓存 Promise，后续复用。 */
+let _xlsxPromise = null
+function loadXLSX() {
+  if (!_xlsxPromise) _xlsxPromise = import('xlsx')
+  return _xlsxPromise
+}
+
+/** Excel 日期序列号 → YYYY-MM-DD（纯计算，替代 XLSX.SSF，避免同步依赖） */
+function excelSerialToDate(n) {
+  // Excel 1900 日期系统：序列号 1 = 1900-01-01，1900-02-28 = 59；
+  // 存在一个虚构的 1900-02-29 = 60，之后日期整体偏移 1 天。
+  // JS Date 以 UTC 计算，1899-12-30 为 0 基准可覆盖 61 及以后的常规日期。
+  const d = new Date(Date.UTC(1899, 11, 30) + Math.round(n) * 86400000)
+  if (isNaN(d.getTime())) return ''
+  return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`
 }
 
 function groupNameOf(groupId) {
@@ -89,7 +106,8 @@ export function recurringRows() {
  *  - 含凭证图片时打包为 .zip（内含 data.xlsx 与 images/ 目录）
  *  - 不含图片时直接导出 .xlsx，保持向后兼容
  */
-export function exportBackup(balances, summaryBuilders) {
+export async function exportBackup(balances, summaryBuilders) {
+  const XLSX = await loadXLSX()
   const wb = XLSX.utils.book_new()
 
   // 先收集凭证图片并生成「记录ID → 图片相对路径」映射
@@ -217,8 +235,7 @@ function toDate(v) {
   // Excel 日期序列号
   const n = Number(s)
   if (Number.isFinite(n) && n > 20000 && n < 60000) {
-    const d = XLSX.SSF.parse_date_code(n)
-    if (d && d.y) return `${d.y}-${pad2(d.m)}-${pad2(d.d)}`
+    return excelSerialToDate(n)
   }
   return ''
 }
@@ -476,20 +493,24 @@ export function parseImportFile(file) {
     const reader = new FileReader()
     reader.onerror = () => reject(new Error('文件读取失败'))
 
-    reader.onload = () => {
+    reader.onload = async () => {
       try {
+        const XLSX = await loadXLSX()
         const buf = new Uint8Array(reader.result)
         let wb
         let imageMap = {}   // 记录ID → [dataURL, ...]
 
+        /* .xlsx 本身也是 ZIP（PK 开头），不能只靠 isZip 判断。
+         * 真正的备份包特征是「顶层含 data.xlsx」；纯 Excel 直接交给 XLSX.read。 */
+        let entries = null
         if (isZip(buf)) {
+          try { entries = unzip(buf) } catch (e) { entries = null }
+        }
+        const backupXlsx = entries && Object.keys(entries).find(n => /^data\.xlsx$/i.test(n))
+
+        if (backupXlsx) {
           // 压缩包备份：内含 data.xlsx 与 images/*
-          const entries = unzip(buf)
-          const xlsxName = Object.keys(entries).find(n => /^data\.xlsx$/i.test(n)) ||
-            Object.keys(entries).find(n => /\.xlsx$/i.test(n))
-          if (!xlsxName || !entries[xlsxName]) {
-            throw new Error('压缩包内未找到 Excel 文件（data.xlsx）')
-          }
+          const xlsxName = backupXlsx
           wb = XLSX.read(entries[xlsxName], { type: 'array' })
 
           const IMAGE_RE = /^images\/(.+)_(\d+)\.(jpg|jpeg|png|webp|gif)$/i
@@ -556,7 +577,7 @@ export function parseImportFile(file) {
           kind: (!accounts.length && !records.length && !budgets.length && !recurring.length && templates.length)
             ? 'templates'
             : (accounts.length && records.length ? 'backup' : (accounts.length ? 'accounts' : (records.length ? 'records' : (!recurring.length ? 'budgets' : 'recurring')))),
-          source: isZip(buf) ? 'ZIP 备份' : 'Excel',
+          source: backupXlsx ? 'ZIP 备份' : 'Excel',
           accounts,
           records,
           templates,

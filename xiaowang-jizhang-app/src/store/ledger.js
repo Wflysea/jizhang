@@ -2,11 +2,20 @@ import { reactive, computed, watch } from 'vue'
 import {
   getCategory, ACCOUNT_GROUPS, DEFAULT_ACCOUNTS, normalizeGroupId
 } from '../data/categories.js'
-import { isWorkday, HOLIDAY_YEARS } from '../data/holidays.js'
+import { HOLIDAY_YEARS } from '../data/holidays.js'
+import {
+  money, pad, fmtDate, fmtMonth, today, nowMonth, nowTime, timeOf, tsOf,
+  shiftMonth, formatBytes
+} from '../utils/date.js'
+import {
+  RECURRING_FREQS, normalizeRule, occurrencesUpTo, nextRunDate
+} from './recurring-rules.js'
 
-/** 金额格式化：1234.5 → 1,234.50 */
-export function money(n) {
-  return (Math.round(n * 100) / 100).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+/* 对外保持原有 API：日期/格式化工具与周期规则计算统一由独立模块提供，这里原样转出 */
+export {
+  money, pad, fmtDate, fmtMonth, today, nowMonth, nowTime, timeOf,
+  shiftMonth, formatBytes,
+  RECURRING_FREQS, normalizeRule, nextRunDate
 }
 
 const STORAGE_KEY = 'xwj_records_v1'
@@ -20,65 +29,12 @@ const ACTIVE_BOOK_KEY = 'xwj_active_book_v1'
 const DEFAULT_BOOK_ID = 'main'
 const DATA_KEYS = [STORAGE_KEY, ACCOUNT_KEY, TEMPLATE_KEY, BUDGET_KEY, RECURRING_KEY]
 
-/** 频率选项（供 UI 展示 / normalizeRule 校验）。必须在 state 初始化前声明，
- *  否则 loadRecurring→normalizeRule 在模块顶层执行时访问会触发 TDZ 报错，导致规则加载为空。 */
-export const RECURRING_FREQS = [
-  { id: 'daily', name: '每天' },
-  { id: 'workday', name: '每个工作日' },
-  { id: 'weekly', name: '每周' },
-  { id: 'monthly', name: '每月' },
-  { id: 'yearly', name: '每年' }
-]
-
 /** 法定节假日数据覆盖年份（供 UI 提示，超出范围降级为仅跳过周末） */
 export const HOLIDAY_DATA_YEARS = HOLIDAY_YEARS
 
 /** 账本数据键：默认账本用旧键，其余账本加 __<id> 后缀，做到数据独立 */
 function dataKey(base, bookId) {
   return bookId === DEFAULT_BOOK_ID ? base : `${base}__${bookId}`
-}
-
-/* ---------- 日期工具 ---------- */
-export function pad(n) { return String(n).padStart(2, '0') }
-
-export function fmtDate(d) {
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
-}
-export function fmtMonth(d) {
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`
-}
-export function today() { return fmtDate(new Date()) }
-export function nowMonth() { return fmtMonth(new Date()) }
-
-/** 当前时刻，格式 HH:MM:SS（精确到秒，用于记账时间） */
-export function nowTime() {
-  const d = new Date()
-  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
-}
-
-/**
- * 取一笔记录的展示时间（HH:MM:SS）。
- * 优先用记录的 time 字段；旧数据无该字段时，由 createdAt 回推到秒，保证排序与展示一致。
- */
-export function timeOf(r) {
-  if (r && r.time) return r.time
-  const t = r && r.createdAt ? new Date(r.createdAt) : new Date()
-  return `${pad(t.getHours())}:${pad(t.getMinutes())}:${pad(t.getSeconds())}`
-}
-
-/** 记录的可比较时间戳（含日期 + 时分秒），用于同日内的精确排序 */
-function tsOf(r) {
-  if (r.time) {
-    const t = Date.parse(`${r.date}T${r.time}`)
-    if (!isNaN(t)) return t
-  }
-  return r.createdAt || 0
-}
-
-export function shiftMonth(month, delta) {
-  const [y, m] = month.split('-').map(Number)
-  const d = new Date(y, m - 1 + delta, 1)
-  return fmtMonth(d)
 }
 
 /* ---------- 账本元数据（多账本） ---------- */
@@ -1023,127 +979,7 @@ export function removeBook(id) {
  *      并用 recurringId+date 去重保证幂等；生成后更新 lastRun。
  */
 
-function validDate(v) {
-  const s = String(v == null ? '' : v).trim()
-  return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : ''
-}
-
-function dateAddDays(dateStr, days) {
-  const [y, m, d] = dateStr.split('-').map(Number)
-  const dt = new Date(y, m - 1, d)
-  dt.setDate(dt.getDate() + days)
-  return fmtDate(dt)
-}
-
-function daysInMonth(y, m) {
-  return new Date(y, m, 0).getDate()
-}
-
-/** 归一化周期规则；非法（金额≤0）返回 null */
-export function normalizeRule(row) {
-  if (!row) return null
-  const amount = Math.round((Number(row.amount) || 0) * 100) / 100
-  if (amount <= 0) return null
-  const type = row.type === 'income' ? 'income' : (row.type === 'transfer' ? 'transfer' : 'expense')
-  const freq = RECURRING_FREQS.some(f => f.id === row.freq) ? row.freq : 'monthly'
-  const startDate = validDate(row.startDate) || today()
-  const r = {
-    id: String(row.id || `rc_${Date.now()}`),
-    name: String(row.name || '').trim().slice(0, 16),
-    type, amount, freq,
-    interval: Math.min(99, Math.max(1, Number(row.interval) || 1)),
-    startDate,
-    lastRun: validDate(row.lastRun),
-    enabled: row.enabled !== false && row.enabled !== 'false' && row.enabled !== 0,
-    note: String(row.note || '').trim().slice(0, 30),
-    createdAt: Number(row.createdAt) || Date.now()
-  }
-  if (type === 'transfer') {
-    r.fromAccountId = String(row.fromAccountId || '').trim()
-    r.toAccountId = String(row.toAccountId || '').trim()
-  } else {
-    r.categoryId = String(row.categoryId || getCategory(type, 'food').id)
-    r.accountId = String(row.accountId || '').trim()
-  }
-  if (!r.name) r.name = type === 'transfer' ? '转账' : getCategory(type, r.categoryId).name
-  return r
-}
-
-/**
- * 从 startDate（含）起第 n 个「工作日周期」的日期。
- * 每 interval 个工作日算一次；第 0 次为 startDate 起第一个工作日（startDate 本身是工作日即当天）。
- * 逐日推进（跳过周末/法定节假日、认调休上班日），带硬上限防失控。
- */
-function nthWorkday(startDate, n, interval) {
-  const need = n * interval
-  let d = startDate
-  let wd = 0
-  const maxDays = Math.min(100000, Math.max(366, (need + 1) * 8) + 400)
-  for (let i = 0; i < maxDays; i++) {
-    if (isWorkday(d)) {
-      if (wd === need) return d
-      wd++
-    }
-    d = dateAddDays(d, 1)
-  }
-  return ''
-}
-
-/** 第 n 次（n 从 0 起）应执行的日期 */
-function occurrenceAt(rule, n) {
-  const [sy, sm, sd] = rule.startDate.split('-').map(Number)
-  const step = rule.interval
-  if (rule.freq === 'daily') return dateAddDays(rule.startDate, n * step)
-  if (rule.freq === 'workday') return nthWorkday(rule.startDate, n, step)
-  if (rule.freq === 'weekly') return dateAddDays(rule.startDate, n * step * 7)
-  if (rule.freq === 'monthly') {
-    const total = (sm - 1) + n * step
-    const y = sy + Math.floor(total / 12)
-    const m = (total % 12) + 1
-    return `${y}-${pad(m)}-${pad(Math.min(sd, daysInMonth(y, m)))}`
-  }
-  // yearly
-  const y = sy + n * step
-  return `${y}-${pad(sm)}-${pad(Math.min(sd, daysInMonth(y, sm)))}`
-}
-
-/** 列出从 startDate 到 endDate（含）的所有执行日期（上限 5000 条，防失控） */
-function occurrencesUpTo(rule, endDate) {
-  if (!rule.startDate || rule.startDate > endDate) return []
-  const out = []
-  // 工作日频率逐日推进一次即可收集全部，避免对每个 n 都从头数（O(n²)）
-  if (rule.freq === 'workday') {
-    let d = rule.startDate
-    let wd = 0
-    let guard = 0
-    while (d <= endDate && guard++ < 5000 && out.length < 5000) {
-      if (isWorkday(d)) {
-        if (wd % rule.interval === 0) out.push(d)
-        wd++
-      }
-      d = dateAddDays(d, 1)
-    }
-    return out
-  }
-  for (let n = 0; n < 5000; n++) {
-    const ds = occurrenceAt(rule, n)
-    if (ds > endDate) break
-    out.push(ds)
-  }
-  return out
-}
-
-/** 某规则的下一次执行日期（lastRun 之后的第一条）；停用返回空串 */
-export function nextRunDate(rule) {
-  if (!rule || !rule.enabled) return ''
-  const step = rule.interval
-  for (let n = 0; n < 100000; n++) {
-    const ds = occurrenceAt(rule, n)
-    const ref = rule.lastRun || dateAddDays(rule.startDate, -1)
-    if (ds > ref) return ds
-  }
-  return ''
-}
+/* 周期规则的归一化 / 日期计算已拆到 ./recurring-rules.js，由顶部 import + re-export 提供 */
 
 let rcSeq = 0
 
@@ -1360,14 +1196,6 @@ function rawBytes(obj) {
     if (typeof Blob !== 'undefined') return new Blob([s]).size
     return s.length
   } catch (e) { return 0 }
-}
-
-/** 人类可读的字节数：B / KB / MB */
-export function formatBytes(bytes) {
-  if (!bytes) return '0 B'
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / 1024 / 1024).toFixed(2)} MB`
 }
 
 /**
