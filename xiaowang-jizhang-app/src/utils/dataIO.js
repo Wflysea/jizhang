@@ -638,7 +638,8 @@ function materializeTemplates(rawTemplates, result, replace) {
       id: r.id || `imp_t_${Date.now()}_${i}`,
       name: r.name,
       type: r.type,
-      amount: r.amount,
+      // 金额统一存字符串：编辑页键盘输入依赖字符串操作，避免导入数字金额后无法输入/保存
+      amount: r.amount === '' || r.amount == null ? '' : String(r.amount),
       note: r.note
     }
     if (r.type === 'transfer') {

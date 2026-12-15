@@ -306,7 +306,13 @@ function isOp(ch) { return OPS.includes(ch) }
 
 /** 安全求值：支持 + − × ÷ 与小数，遵循先乘除后加减；非法或除零返回 null */
 function evaluate(expr) {
-  if (!expr || typeof expr !== 'string') return null
+  // 兼容 number 金额（历史模板/旧数据可能存成数字），统一按字符串求值
+  if (expr === '' || expr === null || expr === undefined) return null
+  if (typeof expr === 'number') {
+    if (!Number.isFinite(expr) || expr <= 0) return null
+    return Math.round(expr * 100) / 100
+  }
+  if (typeof expr !== 'string') return null
   const s = expr.replace(/×/g, '*').replace(/÷/g, '/').replace(/−/g, '-')
   if (!/^[\d.+\-*/]+$/.test(s)) return null
   if (/^[+\-*/]/.test(s) || /[+\-*/]$/.test(s)) return null   // 首尾不能是运算符
@@ -337,6 +343,8 @@ function evaluate(expr) {
 }
 
 function press(k) {
+  // 防御：历史模板可能把金额存成 number，键盘操作按字符串处理，避免 .split()/.slice() 报错
+  if (typeof e.value.amount === 'number') e.value.amount = e.value.amount === 0 ? '' : String(e.value.amount)
   const cur = e.value.amount
   if (k === '.') {
     if (cur === '') { e.value.amount = '0.'; return }
@@ -366,7 +374,10 @@ function press(k) {
   }
   e.value.amount = cur + k
 }
-function back() { e.value.amount = e.value.amount.slice(0, -1) }
+function back() {
+  if (typeof e.value.amount === 'number') e.value.amount = e.value.amount === 0 ? '' : String(e.value.amount)
+  e.value.amount = e.value.amount.slice(0, -1)
+}
 function clear() { e.value.amount = '' }
 
 /** 表达式实时计算结果（仅当包含运算符且可求值时返回数字，否则 null） */

@@ -760,7 +760,9 @@ export function saveAsTemplate(name, editing = state.editing) {
   if (!n) return null
   const t = { id: `tpl_${Date.now()}_${tplSeq++}`, name: n }
   for (const f of TEMPLATE_FIELDS) {
-    if (editing[f] !== undefined && editing[f] !== null) t[f] = editing[f]
+    if (editing[f] === undefined || editing[f] === null) continue
+    // 统一金额为字符串，保证 applyTemplate → 编辑页键盘输入链路可用
+    t[f] = f === 'amount' ? amountToInput(editing[f]) : editing[f]
   }
   state.templates.unshift(t)
   return t
@@ -776,9 +778,20 @@ export function applyTemplate(id, editing = state.editing) {
   // 先清掉旧字段，避免收支↔转账切换时残留 from/to 或 accountId
   for (const f of TEMPLATE_FIELDS) delete editing[f]
   for (const f of TEMPLATE_FIELDS) {
-    if (t[f] !== undefined) editing[f] = t[f]
+    if (t[f] === undefined) continue
+    // 金额必须是字符串：编辑页键盘输入/表达式求值依赖 .split()/.slice() 与 typeof==='string'。
+    // 历史模板（导入或旧版）可能存成 number，这里统一规整，避免应用后无法输入金额。
+    editing[f] = f === 'amount' ? amountToInput(t[f]) : t[f]
   }
   return true
+}
+
+/** 任意来源的金额 → 编辑页输入用的字符串（空金额返回空串） */
+function amountToInput(v) {
+  if (v === '' || v === null || v === undefined) return ''
+  const n = Number(v)
+  if (!Number.isFinite(n) || n <= 0) return ''
+  return String(Math.round(n * 100) / 100)
 }
 
 export function removeTemplate(id) {

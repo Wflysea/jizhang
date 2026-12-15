@@ -156,6 +156,32 @@ console.log('记账时间精确到秒：')
   ok('保存后才新增 12 元流水', state.records.length === 2 && state.records.some(r => r.amount === 12))
 }
 
+// ---- 记账模板金额类型（修复：数字金额导致无法输入/保存）----
+console.log('模板金额类型：')
+{
+  state.accounts = [{ id: 'a', groupId: 'financial', name: '现金' }]
+  state.templates = []
+
+  // 新存模板：即便传入 number 金额，也规整为字符串
+  ledger.openAdd('expense')
+  const t1 = ledger.saveAsTemplate('数字金额模板', { ...state.editing, amount: 25 })
+  ok('存模板时金额规整为字符串', typeof t1.amount === 'string' && t1.amount === '25')
+
+  // 历史脏数据：模板金额直接是 number（模拟旧版/导入未规整）
+  state.templates = [{ id: 'tpl_num', name: '数字模板', type: 'transfer', amount: 25, fromAccountId: 'a', toAccountId: 'b' }]
+  ledger.openAdd('expense')
+  ok('应用数字金额模板成功', ledger.applyTemplate('tpl_num', state.editing) === true)
+  ok('应用后金额为字符串（可键盘输入）', state.editing.amount === '25' && typeof state.editing.amount === 'string')
+  ok('应用后类型/账户正确切换为转账', state.editing.type === 'transfer' && state.editing.fromAccountId === 'a' && state.editing.toAccountId === 'b')
+  ok('字符串金额可求值保存', typeof state.editing.amount === 'string' && parseFloat(state.editing.amount) === 25)
+
+  // 空金额模板：应用后为空串，不残留脏值
+  state.templates = [{ id: 'tpl_empty', name: '待填模板', type: 'expense', amount: '', categoryId: 'food', accountId: 'a' }]
+  ledger.openAdd('expense')
+  ledger.applyTemplate('tpl_empty', state.editing)
+  ok('空金额模板应用后金额为空串', state.editing.amount === '')
+}
+
 function todayStr() {
   const d = new Date()
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`

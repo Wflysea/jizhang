@@ -195,6 +195,41 @@ try {
   await sleep(400)
   ok('取消复制后仍无空记录', await evalIn(`JSON.parse(localStorage.getItem('xwj_records_v1')||'[]').length === 3`))
 
+  // ---- 使用模板：数字金额模板可继续输入并保存 ----
+  await evalIn(`(() => {
+    const acc = [{id:'a',groupId:'financial',name:'现金'}]
+    // 历史脏数据：模板金额存成 number（25），复现「输入不了/无效金额」问题
+    const tpl = [{id:'tpl_num',name:'午餐',type:'expense',amount:25,categoryId:'food',accountId:'a',note:''}]
+    localStorage.setItem('xwj_accounts_v1', JSON.stringify(acc))
+    localStorage.setItem('xwj_templates_v1', JSON.stringify(tpl))
+    localStorage.setItem('xwj_records_v1', '[]')
+    return true
+  })()`)
+  await evalIn(`location.href = 'http://localhost:4173/?tab=detail'`)
+  await sleep(2200)
+  // 通过「记一笔」按钮打开发记账页（新增），保证是干净编辑态
+  await evalIn(`(() => { const b=document.querySelector('.tab.fab'); b && b.dispatchEvent(new MouseEvent('click',{bubbles:true})); return true })()`)
+  await sleep(400)
+  ok('打开新增记账页', await evalIn(`!!document.querySelector('.sheet')`))
+  // 点「使用模板」
+  await evalIn(`(() => { const b=document.querySelector('.tpl-btn'); b && b.dispatchEvent(new MouseEvent('click',{bubbles:true})); return true })()`)
+  await sleep(400)
+  ok('模板弹层打开', await evalIn(`!!document.querySelector('.tpl-picker')`))
+  // 选数字金额模板
+  await evalIn(`(() => { const b=document.querySelector('.tpl-main'); b && b.dispatchEvent(new MouseEvent('click',{bubbles:true})); return true })()`)
+  await sleep(400)
+  const amtAfterTpl = await evalIn(`(() => { const a=document.querySelector('.sheet .amount'); return a ? a.textContent : '' })()`)
+  ok('数字金额模板填充后金额显示 25', amtAfterTpl === '25')
+  // 继续按数字键 5，应变成 255（验证不再因 number.split 报错）
+  await evalIn(`(() => { const b=[...document.querySelectorAll('.keyboard .key')].find(k=>k.textContent==='5'); b && b.dispatchEvent(new MouseEvent('click',{bubbles:true})); return true })()`)
+  await sleep(300)
+  ok('应用模板后可继续输入金额（255）', await evalIn(`(() => { const a=document.querySelector('.sheet .amount'); return a && a.textContent === '255' })()`))
+  // 保存成功
+  await evalIn(`(() => { const b=[...document.querySelectorAll('.keyboard button')].find(k=>k.textContent==='完成'); b && b.dispatchEvent(new MouseEvent('click',{bubbles:true})); return true })()`)
+  await sleep(500)
+  const savedAmt = await evalIn(`(() => { try { return JSON.parse(localStorage.getItem('xwj_records_v1')||'[]')[0]?.amount } catch(e){ return null } })()`)
+  ok('数字金额模板保存成功（255）', savedAmt === 255)
+
   ok('无运行时错误', errors.length === 0)
   if (errors.length) console.log('  控制台错误：', errors.slice(0, 5))
 } catch (e) {
