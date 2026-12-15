@@ -178,6 +178,55 @@ try {
   const trendText = await evalIn(`document.querySelector('.chart-detail') ? document.querySelector('.chart-detail').innerText : ''`)
   ok('点击趋势柱打开对应月份收入详情', /收入明细/.test(trendText) && /5,000\.00/.test(trendText))
 
+  // ---- 图表详情页滚动（修复：overflow 被撑开无法下滑）----
+  await evalIn(`(() => {
+    const d = new Date()
+    const m = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0')
+    const rec = []
+    for (let i = 1; i <= 40; i++) {
+      rec.push({id:'food'+i,type:'expense',amount:10+i,categoryId:'food',accountId:'a',note:'餐饮'+i,date:m+'-'+String(i%28+1).padStart(2,'0'),createdAt:i})
+    }
+    localStorage.setItem('xwj_records_v1', JSON.stringify(rec))
+    return true
+  })()`)
+  // 先关掉当前详情，刷新到图表页重新加载数据
+  await evalIn(`(() => { const b=document.querySelector('.chart-detail .back'); b && b.dispatchEvent(new MouseEvent('click',{bubbles:true})); return true })()`)
+  await sleep(300)
+  await evalIn(`location.href = 'http://localhost:4173/?tab=stats'`)
+  await sleep(2000)
+  await evalIn(`(() => { const el=document.querySelector('.rank.clickable'); el && el.dispatchEvent(new MouseEvent('click',{bubbles:true})); return true })()`)
+  await sleep(500)
+  ok('滚动测试：详情含大量流水', await evalIn(`document.querySelectorAll('.chart-detail .item').length === 40`))
+  // 核心断言：详情根节点高度受视口约束（不无限撑高），且内容可滚动
+  const scrollInfo = await evalIn(`(() => {
+    const el = document.querySelector('.chart-detail')
+    if (!el) return null
+    const before = el.scrollTop
+    el.scrollTop = 200
+    return {
+      clientH: el.clientHeight,
+      scrollH: el.scrollHeight,
+      overflowY: getComputedStyle(el).overflowY,
+      scrolled: el.scrollTop,
+      before
+    }
+  })()`)
+  ok('详情根节点 overflow-y=auto', scrollInfo && scrollInfo.overflowY === 'auto')
+  ok('详情内容高于视口（有可滚动内容）', scrollInfo && scrollInfo.scrollH > scrollInfo.clientH)
+  ok('详情可实际下滑（scrollTop 生效）', scrollInfo && scrollInfo.scrolled > 0)
+  // 恢复为 3 笔，避免污染后续复制测试（其断言记录数=3）
+  await evalIn(`(() => {
+    const d = new Date()
+    const m = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0')
+    const rec = [
+      {id:'c1',type:'expense',amount:88,categoryId:'food',accountId:'a',note:'图表测试午餐',date:m+'-02',createdAt:1},
+      {id:'c2',type:'expense',amount:12,categoryId:'food',accountId:'a',note:'图表测试早餐',date:m+'-03',createdAt:2},
+      {id:'c3',type:'income',amount:5000,categoryId:'salary',accountId:'a',note:'图表测试工资',date:m+'-05',createdAt:3}
+    ]
+    localStorage.setItem('xwj_records_v1', JSON.stringify(rec))
+    return true
+  })()`)
+
   // ---- 复制记录：金额默认 0，取消不留空记录 ----
   await evalIn(`location.href = 'http://localhost:4173/?tab=detail'`)
   await sleep(2200)

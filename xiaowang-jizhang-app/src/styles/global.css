@@ -92,6 +92,8 @@ input, textarea {
 /* 页面滚动容器，为底部 TabBar 留出空间 */
 .page {
   flex: 1;
+  /* flex 子项默认 min-height:auto 会被内容撑开，导致 overflow 失效无法滚动；置 0 才能正确收缩滚动 */
+  min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
   -webkit-overflow-scrolling: touch;

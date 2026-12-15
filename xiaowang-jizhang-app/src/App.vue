@@ -81,6 +81,9 @@ onMounted(() => {
   inset: 0;
   z-index: 100;
   background: var(--bg);
+  /* 作为 flex 容器，让内部 .page 的 flex:1 + overflow-y:auto 生效，页面内容超出时可滚动 */
+  display: flex;
+  flex-direction: column;
 }
 .exit-tip, .recurring-tip {
   position: fixed; left: 50%; bottom: 100px; transform: translateX(-50%);
