@@ -14,6 +14,7 @@ import BudgetView from './views/BudgetView.vue'
 import BookView from './views/BookView.vue'
 import RecurringView from './views/RecurringView.vue'
 import ChartDetailView from './views/ChartDetailView.vue'
+import AccountDetailView from './views/AccountDetailView.vue'
 import { state, openAdd, runRecurring } from './store/ledger.js'
 import { handleBack } from './utils/back.js'
 
@@ -80,6 +81,8 @@ onMounted(() => {
     <div v-if="state.recurringOpen" class="overlay"><RecurringView /></div>
 
     <div v-if="state.chartDetail" class="overlay"><ChartDetailView /></div>
+
+    <div v-if="state.accountDetail" class="overlay"><AccountDetailView /></div>
 
     <!-- 编辑弹层放在所有全屏页之后：同为 z-index:100 时后出现的覆盖在上层 -->
     <AddSheet v-if="state.editing" />

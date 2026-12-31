@@ -17,6 +17,7 @@ const ROOT_DIR = path.join(APP_DIR, '..')
 const SITE_DIR = path.join(ROOT_DIR, 'download-site')
 const PUBLISH_SCRIPT = '/root/.codebuddy/skills/sites/scripts/publish.js'
 const GH_REPO = 'Wflysea/jizhang'
+const { resolveUpdateConfig, syncUpdaterFile } = require('./update-config.cjs')
 
 const args = process.argv.slice(2)
 const opt = key => {
@@ -60,6 +61,11 @@ console.log(`版本号：${prevVersion} → ${version}`)
 
 /* ---------- 2. 构建 Web 产物 ---------- */
 step('2/6 构建 Web 产物')
+// 构建前把更新地址同步进 App 源码，确保本次打出的 APK 内嵌地址指向当前下载站
+const updaterFile = path.join(APP_DIR, 'src/utils/updater.js')
+let updateCfg = resolveUpdateConfig('')
+syncUpdaterFile(updaterFile, updateCfg)
+console.log(`更新地址已同步：${updateCfg.apkUrl}`)
 run('npm run build')
 
 /* ---------- 3. 同步并打包正式签名 APK ---------- */
@@ -92,20 +98,18 @@ fs.writeFileSync(htmlPath, html)
 console.log(`下载页已更新：v${version} / ${sizeMB} MB`)
 
 // 供 App「检查更新」读取的轻量版本信息（避免拉取 80KB 的下载页 HTML）
-const SHARECODE = 'OFMM663SCK'
-const APK_URL = `https://adca3517fe8576b56.app.workbuddy.host/xiaowang-jizhang.apk?sharecode=${SHARECODE}`
 const [maj, min, pat] = version.split('.').map(n => parseInt(n, 10) || 0)
 const versionInfo = {
   version,
   versionCode: maj * 10000 + min * 100 + pat,
   apk: 'xiaowang-jizhang.apk',
-  apkUrl: APK_URL,
+  apkUrl: updateCfg.apkUrl,
   size: apkSize,
   notes: commitMsg || `小王记账 v${version} 正式版`,
   publishedAt: new Date().toISOString()
 }
 fs.writeFileSync(path.join(SITE_DIR, 'version.json'), JSON.stringify(versionInfo, null, 2))
-console.log(`版本信息已更新：version.json → v${version}`)
+console.log(`版本信息已更新：version.json → v${version}（${updateCfg.apkUrl}）`)
 
 /* ---------- 5. 发布上线 ---------- */
 let publishOut = ''
@@ -122,6 +126,28 @@ if (doPublish) {
   }
 } else {
   step('5/7 发布下载站（已跳过 --no-publish）')
+}
+
+/* ---------- 5.1 发布后校正更新地址：以发布返回的 shareLink 为准 ---------- */
+if (doPublish && publishOut) {
+  const parsed = resolveUpdateConfig(publishOut)
+  if (parsed.apkUrl !== updateCfg.apkUrl) {
+    updateCfg = parsed
+    console.warn(`检测到下载站地址变化，自动同步为：${updateCfg.apkUrl}`)
+    versionInfo.apkUrl = updateCfg.apkUrl
+    fs.writeFileSync(path.join(SITE_DIR, 'version.json'), JSON.stringify(versionInfo, null, 2))
+    syncUpdaterFile(updaterFile, updateCfg)
+    // 重新发布一次，让校正后的 version.json 生效
+    try {
+      publishOut = execSync(
+        `node ${PUBLISH_SCRIPT} --dir ${SITE_DIR} --language node 2>&1`,
+        { env, shell: '/bin/bash', maxBuffer: 1024 * 1024 * 8 }
+      ).toString()
+      console.log(publishOut.trim().split('\n').slice(-6).join('\n'))
+    } catch (e) {
+      console.error('✗ 校正后重新发布下载站失败（不影响后续 Release 与 Git 推送）')
+    }
+  }
 }
 
 /* ---------- 6. 发布到 GitHub Release（固定的「最新版」Release） ----------

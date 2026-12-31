@@ -143,6 +143,22 @@ try {
   const balText = await evalIn(`document.body.innerText`)
   ok('账户页余额承接（现金 200）', /现金[\s\S]*200/.test(balText))
 
+  // ---- 点击账户查看消费明细 ----
+  await evalIn(`(() => {
+    const info = [...document.querySelectorAll('.a-info')].find(e => e.textContent.includes('现金'));
+    info && info.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    return true
+  })()`)
+  await sleep(400)
+  const accDetail = await evalIn(`(document.querySelector('.account-detail')||{}).innerText || ''`)
+  ok('点击账户名称打开明细页', await evalIn(`!!document.querySelector('.account-detail')`))
+  ok('明细页显示账户名与笔数（共 1 笔）', /现金/.test(accDetail) && /共 1 笔/.test(accDetail))
+  ok('明细页含期初余额流水（往年流水已封存）', /期初余额/.test(accDetail))
+  ok('明细页显示账户当前余额 200', /200\.00/.test(accDetail))
+  await evalIn(`(() => { const b = document.querySelector('.account-detail .back'); b && b.click(); return true })()`)
+  await sleep(300)
+  ok('明细页返回后关闭', await evalIn(`!document.querySelector('.account-detail')`))
+
   // ---- 图表点击查看详情 ----
   await evalIn(`(() => {
     const d = new Date()

@@ -4,7 +4,7 @@ import {
   accountGroups, accountBalances,
   addAccount, renameAccount, removeAccount,
   adjustBalance, accountBalanceOf, money, openTransfer,
-  netAssets, excludedAccounts, toggleAccountExcluded
+  netAssets, excludedAccounts, toggleAccountExcluded, openAccountDetail
 } from '../store/ledger.js'
 import { registerBack } from '../utils/back.js'
 
@@ -163,10 +163,10 @@ onBeforeUnmount(registerBack(() => {
           </div>
 
           <template v-else>
-            <div class="a-info">
+            <div class="a-info" @click="openAccountDetail(a.id)">
               <div class="a-name">{{ a.name }}</div>
               <div class="a-sub">
-                {{ a.count }} 笔
+                {{ a.count }} 笔 · 查看明细 ›
                 <em v-if="a.excluded" class="ex-tag">不计入资产</em>
               </div>
             </div>
@@ -204,6 +204,7 @@ onBeforeUnmount(registerBack(() => {
     </div>
 
     <p class="tip">
+      点击账户名称可查看该账户的消费明细<br />
       点击余额可手动调整（自动生成一笔「余额调整」流水）<br />
       <template v-if="excludedAccounts.length">
         已设「不计入资产」：{{ excludedAccounts.map(a => a.name).join('、') }}<br />
@@ -318,7 +319,8 @@ onBeforeUnmount(registerBack(() => {
 .acc { display: flex; align-items: center; gap: 5px; padding: 8px 0 8px 4px; border-bottom: 1px solid #F7F7F7; }
 .acc:last-of-type { border-bottom: none; }
 .dot { width: 5px; height: 5px; border-radius: 50%; background: var(--brand); flex-shrink: 0; }
-.a-info { flex: 1; min-width: 0; }
+.a-info { flex: 1; min-width: 0; cursor: pointer; }
+.a-info:active { opacity: .6; }
 .a-name { font-size: 13.5px; }
 .a-sub { font-size: 13px; color: var(--text-3); margin-top: 2px; }
 

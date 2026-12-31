@@ -169,7 +169,9 @@ export const state = reactive({
   /** 周期记账管理全屏页是否打开 */
   recurringOpen: false,
   /** 图表点击后的详情筛选：null | { type:'expense'|'income', month:'YYYY-MM', categoryId:string|null } */
-  chartDetail: null
+  chartDetail: null,
+  /** 账户明细全屏页：null | { accountId:string } */
+  accountDetail: null
 })
 
 /** 明细页可选的时间范围 */
@@ -438,6 +440,61 @@ export const chartDetailSummary = computed(() => {
   return { count, amount: Math.round(amount * 100) / 100 }
 })
 
+/* ---------- 账户明细：点击账户查看该账户的消费流水 ---------- */
+/** 打开账户明细；账户不存在则不打开 */
+export function openAccountDetail(accountId) {
+  if (!accountId || !state.accounts.some(a => a.id === accountId)) return
+  state.accountDetail = { accountId }
+}
+/** 关闭账户明细 */
+export function closeAccountDetail() { state.accountDetail = null }
+
+/** 当前账户明细对应的账户（含实时余额） */
+export const accountDetailAccount = computed(() => {
+  const d = state.accountDetail
+  if (!d) return null
+  return accountBalances.value.find(x => x.id === d.accountId) || null
+})
+
+/**
+ * 账户明细流水：与该账户余额口径一致（排除已封存往年流水），
+ * 包含收入/支出、转账转入转出、余额调整与期初余额，按日分组。
+ */
+export const accountDetailGroups = computed(() => {
+  const d = state.accountDetail
+  if (!d) return []
+  const id = d.accountId
+  const cut = closedCut()
+  const list = state.records
+    .filter(r => !isClosed(r, cut))
+    .filter(r => (r.type === 'transfer'
+      ? (r.fromAccountId === id || r.toAccountId === id)
+      : r.accountId === id))
+    .sort((a, b) => (a.date === b.date ? tsOf(b) - tsOf(a) : (a.date < b.date ? 1 : -1)))
+  return groupByDay(list)
+})
+
+/** 账户明细汇总：笔数、收入、支出、当前余额（转账与余额调整/期初余额不计入收支） */
+export const accountDetailSummary = computed(() => {
+  let count = 0, income = 0, expense = 0
+  for (const g of accountDetailGroups.value) {
+    for (const r of g.items) {
+      count++
+      if (isNonCountable(r)) continue
+      if (r.type === 'transfer') continue
+      if (r.type === 'income') income += r.amount
+      else expense += r.amount
+    }
+  }
+  const acc = accountDetailAccount.value
+  return {
+    count,
+    income: Math.round(income * 100) / 100,
+    expense: Math.round(expense * 100) / 100,
+    balance: acc ? acc.balance : 0
+  }
+})
+
 /** 二级：每个具体账号的余额与流水笔数（含转账转入 / 转出） */
 export const accountBalances = computed(() => {
   const cut = closedCut()
@@ -590,10 +647,16 @@ export function carryOver(year) {
   // 移除旧期初余额（单一封账边界，重新生成）
   state.records = state.records.filter(r => !r.carryover)
 
-  const created = []
+  // 先算完全部账户余额，再统一写入期初记录：
+  // 若边算边写，先写入的 carryover 会改变 closedCut()，使后续账户的往年流水被误判为已封存，
+  // 导致这些账户的余额丢失（只有第一个非零账户能保留余额）。
+  const openings = []
   for (const a of state.accounts) {
     const bal = balanceBefore(a.id, before)
     if (Math.abs(bal) < 0.005) continue
+    openings.push({ a, bal })
+  }
+  for (const { a, bal } of openings) {
     const type = bal >= 0 ? 'income' : 'expense'
     addRecord({
       type,
@@ -605,10 +668,9 @@ export function carryOver(year) {
       carryover: true,
       images: []
     })
-    created.push(a.id)
   }
   // 封账日由期初余额记录年份自动派生，无需单独标记
-  return { ok: true, year: y, count: created.length }
+  return { ok: true, year: y, count: openings.length }
 }
 
 /** 撤销结转：删除所有期初余额记录，往年流水自动恢复为未封存 */

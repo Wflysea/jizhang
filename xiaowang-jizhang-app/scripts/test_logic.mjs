@@ -123,6 +123,30 @@ console.log('结转到本年度：')
   ok('重复结转本年度被拒绝', carryOver(thisYear).ok === false)
 }
 
+// ---- 年度结转保留所有账户余额（回归：多账户 + 转账，曾因边算边写导致只有第一个账户保留余额）----
+console.log('年度结转保留账户余额：')
+{
+  state.records = []
+  state.accounts = [
+    { id: 'a', groupId: 'financial', name: '现金' },
+    { id: 'b', groupId: 'financial', name: '银行卡' },
+    { id: 'c', groupId: 'financial', name: '零钱' }
+  ]
+  addRecord({ type: 'income', amount: 1000, categoryId: 'salary', accountId: 'a', date: '2025-01-10' })
+  addRecord({ type: 'expense', amount: 200, categoryId: 'food', accountId: 'a', date: '2025-06-01' })
+  addRecord({ type: 'transfer', amount: 100, fromAccountId: 'a', toAccountId: 'b', date: '2025-08-01' })
+  addRecord({ type: 'expense', amount: 30, categoryId: 'food', accountId: 'c', date: '2025-09-01' })
+  const before = { a: accountBalanceOf('a'), b: accountBalanceOf('b'), c: accountBalanceOf('c') }
+  const res = carryOver(2027)
+  const after = { a: accountBalanceOf('a'), b: accountBalanceOf('b'), c: accountBalanceOf('c') }
+  ok('多账户结转成功（3 个非零账户）', res.ok && res.count === 3)
+  ok('结转后账户 a 余额保留（700）', after.a === before.a && after.a === 700)
+  ok('结转后账户 b 余额保留（转账转入 100）', after.b === before.b && after.b === 100)
+  ok('结转后账户 c 余额保留（负余额 -30）', after.c === before.c && after.c === -30)
+  const opens = state.records.filter(r => r.carryover)
+  ok('每个非零账户各生成一笔期初余额', opens.length === 3 && ['a', 'b', 'c'].every(id => opens.some(o => o.accountId === id)))
+}
+
 console.log(`\n阶段一通过：${pass} 项断言`)
 
 // ---- 记账时间精确到秒 ----
@@ -494,6 +518,40 @@ console.log('图表详情：')
   state.records = []
 }
 
+// ---- 账户明细（点击账户查看消费明细）----
+console.log('账户明细：')
+{
+  const { openAccountDetail, closeAccountDetail, accountDetailGroups, accountDetailSummary, accountDetailAccount } = ledger
+  state.records = [
+    { id: 'a1', type: 'expense', amount: 35, categoryId: 'food', accountId: 'a', note: '午餐', date: '2026-06-03', time: '12:00:00', createdAt: 1 },
+    { id: 'a2', type: 'income', amount: 500, categoryId: 'salary', accountId: 'a', note: '工资', date: '2026-06-05', time: '09:00:00', createdAt: 2 },
+    { id: 'a3', type: 'expense', amount: 88, categoryId: 'food', accountId: 'b', note: '其他账户', date: '2026-06-04', createdAt: 3 },
+    { id: 'a4', type: 'transfer', amount: 100, fromAccountId: 'a', toAccountId: 'b', note: '', date: '2026-06-06', createdAt: 4 },
+    { id: 'a5', type: 'expense', amount: 20, categoryId: 'adjust_e', accountId: 'a', note: '调整', date: '2026-06-07', adjust: true, createdAt: 5 },
+    { id: 'a6', type: 'expense', amount: 999, categoryId: 'food', accountId: 'a', note: '已封存', date: '2024-01-01', createdAt: 6 },
+    { id: 'a7', type: 'expense', amount: 5, categoryId: 'carryover_e', accountId: 'a', note: '期初', date: '2026-01-01', carryover: true, createdAt: 7 }
+  ]
+
+  openAccountDetail('a')
+  ok('打开账户明细', !!accountDetailAccount.value && accountDetailAccount.value.id === 'a')
+  const items = accountDetailGroups.value.flatMap(g => g.items)
+  ok('账户明细只含该账户流水（含转账/调整/期初）', items.length === 5 &&
+    items.every(r => r.type === 'transfer' ? (r.fromAccountId === 'a' || r.toAccountId === 'a') : r.accountId === 'a'))
+  ok('账户明细排除其他账户流水', !items.some(r => r.id === 'a3'))
+  ok('账户明细排除已封存往年流水', !items.some(r => r.id === 'a6'))
+  ok('账户明细含期初余额记录', items.some(r => r.id === 'a7'))
+  ok('账户明细按日倒序分组', accountDetailGroups.value.length === 5 && accountDetailGroups.value[0].date > accountDetailGroups.value[4].date)
+  ok('账户明细汇总笔数=5', accountDetailSummary.value.count === 5)
+  ok('账户明细汇总收入=500（不含转账/调整）', accountDetailSummary.value.income === 500)
+  ok('账户明细汇总支出=35（不含转账/调整/期初）', accountDetailSummary.value.expense === 35)
+  ok('账户明细余额与账户余额一致（340）', accountDetailSummary.value.balance === 340)
+  openAccountDetail('nope')
+  ok('不存在的账户不打开', state.accountDetail.accountId === 'a')
+  closeAccountDetail()
+  ok('关闭账户明细', state.accountDetail === null && accountDetailGroups.value.length === 0)
+  state.records = []
+}
+
 // ---- 冷启动恢复（防止 state 初始化期 TDZ 导致 localStorage 数据读不回）----
 // 这是本 bug 的回归测试：RECURRING_FREQS 曾因声明在 state 之后，冷启动时访问触发 TDZ，
 // 被 loadRecurring 的 try/catch 吞掉后返回空数组，导致规则"消失"（数据其实还在 localStorage）。
@@ -554,6 +612,30 @@ console.log('应用自更新：')
 
   const u4 = await checkUpdate('1.24.0', async () => { throw new Error('offline') })
   ok('离线时静默返回无更新', !u4.hasUpdate && !u4.checked)
+}
+
+console.log('更新地址自动同步：')
+{
+  const { createRequire } = await import('node:module')
+  const req = createRequire(import.meta.url)
+  const { resolveUpdateConfig, syncUpdaterFile } = req('../scripts/update-config.cjs')
+  const fs = await import('node:fs')
+
+  const def = resolveUpdateConfig('')
+  ok('默认配置指向下载站 APK', def.apkUrl === 'https://adca3517fe8576b56.app.workbuddy.host/xiaowang-jizhang.apk?sharecode=OFMM663SCK')
+
+  const parsed = resolveUpdateConfig('npm notice\n{"shareLink":"https://newhost.app.workbuddy.host/?sharecode=NEW123","verified":true}')
+  ok('发布结果解析新站点地址', parsed.siteBase === 'https://newhost.app.workbuddy.host/' && parsed.sharecode === 'NEW123')
+  ok('解析出新的 APK 地址', parsed.apkUrl === 'https://newhost.app.workbuddy.host/xiaowang-jizhang.apk?sharecode=NEW123')
+
+  const tmp = `/tmp/updater-sync-test-${Date.now()}.js`
+  fs.writeFileSync(tmp, fs.readFileSync('src/utils/updater.js', 'utf8'))
+  syncUpdaterFile(tmp, parsed)
+  const s = fs.readFileSync(tmp, 'utf8')
+  ok('同步写入 sharecode', s.includes("export const UPDATE_SHARECODE = 'NEW123'"))
+  ok('同步写入站点地址', s.includes("export const UPDATE_SITE_URL = 'https://newhost.app.workbuddy.host/'"))
+  ok('APK 地址随常量自动派生', s.includes('`${UPDATE_SITE_URL}xiaowang-jizhang.apk?sharecode=${UPDATE_SHARECODE}`'))
+  fs.unlinkSync(tmp)
 }
 
 console.log(`\n全部通过：${pass} 项断言`)
