@@ -4,7 +4,7 @@ import { Capacitor } from '@capacitor/core'
 import {
   state, clearAll, transferText, accountBalances, accountName, timeOf,
   storageUsage, formatBytes, isNonCountable, activeBookName,
-  carryOver, undoCarryOver, carryOverInfo
+  carryOver, undoCarryOver, carryOverInfo, visibleRecordCount
 } from '../store/ledger.js'
 import { getCategory } from '../data/categories.js'
 import {
@@ -272,7 +272,7 @@ onMounted(() => {
       <div class="who" @click="state.bookOpen = true">
         <div class="name">{{ activeBookName() }} <span class="hero-edit">✎</span></div>
         <div class="cnt">
-          共 {{ state.records.length }} 笔记录 · {{ state.accounts.length }} 个账号 · {{ state.templates.length }} 个模板
+          共 {{ visibleRecordCount }} 笔记录 · {{ state.accounts.length }} 个账号 · {{ state.templates.length }} 个模板
         </div>
       </div>
     </div>

@@ -350,28 +350,36 @@ console.log('多账本：')
   const { addBook, switchBook, renameBook, removeBook, activeBook, activeBookName, bookRecordCount } = ledger
   const mainId = 'main'
 
-  // 默认账本存在，先放一笔流水
+  // 默认账本存在，先放两笔流水
   ok('默认账本存在', state.books.some(b => b.id === mainId))
   switchBook(mainId)
+  state.accounts = [
+    { id: 'a', groupId: 'financial', name: '现金' },
+    { id: 'b', groupId: 'financial', name: '银行卡' }
+  ]
   state.records = []
   addRecord({ type: 'expense', amount: 11, categoryId: 'food', accountId: 'a', date: '2024-06-01' })
+  addRecord({ type: 'income', amount: 100, categoryId: 'salary', accountId: 'b', date: '2024-06-02' })
 
-  // 新建账本 → 自动切换，数据为空
+  // 新建账本 → 自动切换，继承账号与余额，流水为空
   const trip = addBook('旅行账本')
   ok('新建账本后名称正确', activeBookName() === '旅行账本')
-  ok('新账本流水为空（与默认账本隔离）', state.records.length === 0)
+  ok('新账本继承账号列表', state.accounts.length === 2 && state.accounts.some(x => x.id === 'a') && state.accounts.some(x => x.id === 'b'))
+  ok('新账本继承账户余额', accountBalanceOf('a') === -11 && accountBalanceOf('b') === 100)
+  ok('继承余额记为期初余额（不计入流水笔数）', state.records.length === 2 && state.records.every(r => /期初余额/.test(r.note)) && ledger.visibleRecordCount.value === 0 && bookRecordCount(trip.id) === 0)
   ok('新账本预算为空', state.budgets.length === 0)
-  addRecord({ type: 'expense', amount: 22, categoryId: 'food', accountId: 'a', date: '2024-06-02' })
+  addRecord({ type: 'expense', amount: 22, categoryId: 'food', accountId: 'a', date: '2024-06-03' })
+  ok('新账本写入一笔后可见笔数=1', ledger.visibleRecordCount.value === 1)
 
-  // 切回默认账本，数据仍是原来的那一笔
+  // 切回默认账本，数据未受影响
   switchBook(mainId)
-  ok('切回默认账本金额=11', state.records.length === 1 && Math.abs(state.records[0].amount - 11) < 0.001)
-  ok('默认账本笔数=1', bookRecordCount(mainId) === 1)
+  ok('切回默认账本金额=11', state.records.length === 2 && state.records.some(r => Math.abs(r.amount - 11) < 0.001))
+  ok('默认账本笔数=2', bookRecordCount(mainId) === 2 && ledger.visibleRecordCount.value === 2)
 
-  // 再切到旅行账本，金额是 22
+  // 再切到旅行账本，余额继续保留
   switchBook(trip.id)
-  ok('切回旅行账本金额=22', state.records.length === 1 && Math.abs(state.records[0].amount - 22) < 0.001)
-  ok('旅行账本笔数=1', bookRecordCount(trip.id) === 1)
+  ok('切回旅行账本余额=100/-33', accountBalanceOf('b') === 100 && Math.abs(accountBalanceOf('a') - (-33)) < 0.01)
+  ok('旅行账本笔数=1', bookRecordCount(trip.id) === 1 && ledger.visibleRecordCount.value === 1)
 
   // 重命名
   renameBook(trip.id, '出游')
@@ -382,10 +390,29 @@ console.log('多账本：')
   ok('删除后不在账本列表', !state.books.some(b => b.id === trip.id))
   ok('删除当前账本后切回默认账本', activeBook().id === mainId)
   ok('已删除账本笔数归零', bookRecordCount(trip.id) === 0)
-  ok('默认账本数据未受影响（仍为 11）', state.records.length === 1 && Math.abs(state.records[0].amount - 11) < 0.001)
+  ok('默认账本数据未受影响（仍为 11）', state.records.length === 2 && state.records.some(r => Math.abs(r.amount - 11) < 0.001))
 
   // 至少保留一个账本
   ok('拒绝删除最后一个账本', removeBook(mainId) === false && state.books.length === 1)
+}
+
+// ---- 年度结转后「我的」页记录数（剔除封存往年流水） ----
+console.log('结转后记录数统计：')
+{
+  const { addBook, switchBook, removeBook, bookRecordCount, visibleRecordCount } = ledger
+  state.accounts = [{ id: 'a', groupId: 'financial', name: '现金' }]
+  state.records = []
+  state.books = [{ id: 'main', name: '我的账本', createdAt: Date.now() }]
+  state.activeBookId = 'main'
+  addRecord({ type: 'expense', amount: 50, categoryId: 'food', accountId: 'a', date: '2024-03-01' })
+  addRecord({ type: 'expense', amount: 20, categoryId: 'food', accountId: 'a', date: '2025-03-01' })
+  ok('未结转时可见笔数=2', visibleRecordCount.value === 2)
+  const r = carryOver(2025)
+  ok('结转至 2025 年成功', r.ok && carryOverYear() === 2025)
+  ok('结转后可见笔数只算本年度流水（=1）', visibleRecordCount.value === 1)
+  ok('账本列表笔数同样剔除封存（=1）', bookRecordCount('main') === 1)
+  undoCarryOver()
+  ok('撤销结转后可见笔数恢复为 2', visibleRecordCount.value === 2)
 }
 
 // ---- 周期记账（自动记账） ----

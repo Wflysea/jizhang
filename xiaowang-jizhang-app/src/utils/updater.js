@@ -42,8 +42,10 @@ async function requestText(url, fetcher) {
     }
   }
   const r = await fetch(url, { cache: 'no-store' })
-  if (!r.ok) return null
-  return await r.text()
+  if (!r || !r.ok) return null
+  if (typeof r.text === 'function') return await r.text()
+  if (typeof r.json === 'function') return JSON.stringify(await r.json())
+  return null
 }
 
 /** 检查下载站是否有新版本；网络失败时返回 checked=false（不抛错） */

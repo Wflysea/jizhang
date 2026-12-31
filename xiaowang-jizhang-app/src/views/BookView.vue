@@ -96,7 +96,7 @@ onUnmounted(() => { if (unreg) unreg() })
 
     <button class="new-book" @click="openAdd">＋ 新建账本</button>
 
-    <p class="tip">切换账本时数据自动保存在本机，互不影响；<br />备份导出只包含当前账本，换设备请先分别导出。</p>
+    <p class="tip">切换账本时数据自动保存在本机，互不影响；<br />新建账本会保留账号与余额（记为「期初余额」）；<br />备份导出只包含当前账本，换设备请先分别导出。</p>
 
     <!-- 新增 / 重命名 弹层 -->
     <div v-if="showForm" class="mask" @click.self="closeForm">
@@ -112,7 +112,7 @@ onUnmounted(() => { if (unreg) unreg() })
                    @keyup.enter="saveForm" />
           </div>
           <p v-if="formErr" class="form-err">{{ formErr }}</p>
-          <p class="hint">名称最多 16 个字，例如「日常」「旅行」「家庭」。</p>
+          <p class="hint">{{ editingId ? '名称最多 16 个字。' : '名称最多 16 个字，例如「日常」「旅行」「家庭」。新建账本会保留当前账本的账号与余额，流水为空。' }}</p>
         </div>
 
         <div class="sh-foot">

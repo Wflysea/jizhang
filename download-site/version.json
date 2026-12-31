@@ -1,9 +1,9 @@
 {
-  "version": "1.26.2",
-  "versionCode": 12602,
+  "version": "1.26.3",
+  "versionCode": 12603,
   "apk": "xiaowang-jizhang.apk",
   "apkUrl": "https://adca3517fe8576b56.app.workbuddy.host/xiaowang-jizhang.apk?sharecode=OFMM663SCK",
-  "size": 3190939,
-  "notes": "fix: 修正 Updater 插件注册时机（须在 super.onCreate 前），修复更新提示插件未实现",
-  "publishedAt": "2026-12-31T16:53:59.007Z"
+  "size": 3191290,
+  "notes": "feat: 新建账本保留账号与余额，我的页记录数剔除已封存往年流水与期初余额",
+  "publishedAt": "2026-12-31T17:03:41.466Z"
 }

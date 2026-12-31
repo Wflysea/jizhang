@@ -558,6 +558,22 @@ export function removeRecord(id) {
   if (i > -1) state.records.splice(i, 1)
 }
 
+/** 当前账本可见流水笔数（不含已封存往年流水与期初余额记录），用于「我的」页面统计 */
+export const visibleRecordCount = computed(() => {
+  const cut = closedCut()
+  let n = 0
+  for (const r of state.records) {
+    if (isOpeningLike(r) || isClosed(r, cut)) continue
+    n++
+  }
+  return n
+})
+
+/** 期初余额类记录（年度结转的 carryover 记录 / 新建账本继承余额生成的期初记录） */
+function isOpeningLike(r) {
+  return !!(r && (r.carryover || r.categoryId === 'carryover_i' || r.categoryId === 'carryover_e'))
+}
+
 /** 单个账号当前余额（收入 - 支出 + 转入 - 转出，排除已封存流水） */
 export function accountBalanceOf(id) {
   const cut = closedCut()
@@ -969,11 +985,32 @@ export function activeBookName() {
 }
 
 /** 读取某账本的流水笔数（用于账本列表展示，不依赖它是否当前账本） */
+/** 某账本的可见流水笔数（不含已封存往年流水与期初余额记录） */
 export function bookRecordCount(bookId) {
   try {
-    const raw = localStorage.getItem(dataKey(STORAGE_KEY, bookId))
-    const arr = raw ? JSON.parse(raw) : []
-    return Array.isArray(arr) ? arr.length : 0
+    let arr
+    if (bookId === state.activeBookId) {
+      arr = state.records
+    } else {
+      const raw = localStorage.getItem(dataKey(STORAGE_KEY, bookId))
+      arr = raw ? JSON.parse(raw) : []
+    }
+    if (!Array.isArray(arr)) return 0
+    let y = 0
+    for (const r of arr) {
+      if (r && r.carryover && r.date) {
+        const yy = Number(String(r.date).slice(0, 4)) || 0
+        if (yy > y) y = yy
+      }
+    }
+    const cut = y ? `${y}-01-01` : ''
+    let n = 0
+    for (const r of arr) {
+      if (!r || r.carryover || r.categoryId === 'carryover_i' || r.categoryId === 'carryover_e') continue
+      if (cut && r.date < cut) continue
+      n++
+    }
+    return n
   } catch (e) { return 0 }
 }
 
@@ -999,7 +1036,8 @@ export function switchBook(id) {
 }
 
 /**
- * 新建账本并切换过去；新账本含默认账户、空流水/模板/预算。
+ * 新建账本并切换过去。
+ * 继承当前账本的账号列表与各账号余额：流水/模板/预算为空，余额以「期初余额」记录写在新账本里。
  * @returns {object} 新建的账本对象
  */
 export function addBook(name) {
@@ -1009,10 +1047,35 @@ export function addBook(name) {
     name: String(name || '').trim().slice(0, 16) || DEFAULT_BOOK_NAME,
     createdAt: Date.now()
   }
+  // 切换前先快照当前账本的账号与余额
+  const srcName = activeBookName()
+  const inheritedAccounts = state.accounts.map(a => ({ ...a }))
+  const inheritedBalances = accountBalances.value.map(a => ({ id: a.id, balance: a.balance }))
+
   state.books.push(b)                           // watch 会持久化 BOOKS_KEY
   switchBook(id)                                // 落盘旧账本、加载新账本空数据
-  // 新账本默认账户落盘（loadAccounts 在无数据时已返回默认账户）
-  saveActive(() => localStorage.setItem(dataKey(ACCOUNT_KEY, id), JSON.stringify(state.accounts)))
+
+  // 继承账号（保留自定义账号与「不计入资产」等标记）
+  state.accounts = inheritedAccounts
+  // 余额转为期初余额记录（不计入收支统计，但计入账户余额）
+  const date = today()
+  for (const { id: accId, balance } of inheritedBalances) {
+    if (Math.abs(balance) < 0.005) continue
+    const type = balance >= 0 ? 'income' : 'expense'
+    addRecord({
+      type,
+      amount: Math.abs(balance),
+      categoryId: type === 'income' ? 'carryover_i' : 'carryover_e',
+      accountId: accId,
+      note: `期初余额（来自「${srcName}」）`,
+      date,
+      images: []
+    })
+  }
+  saveActive(() => {
+    localStorage.setItem(dataKey(ACCOUNT_KEY, id), JSON.stringify(state.accounts))
+    localStorage.setItem(dataKey(STORAGE_KEY, id), JSON.stringify(state.records))
+  })
   return b
 }
 
