@@ -1,0 +1,9 @@
+{
+  "version": "1.25.0",
+  "versionCode": 1250,
+  "apk": "xiaowang-jizhang.apk",
+  "apkUrl": "https://adca3517fe8576b56.app.workbuddy.host/xiaowang-jizhang.apk?sharecode=OFMM663SCK",
+  "size": 3188222,
+  "notes": "feat: 增加应用内自更新功能，指向下载站安装版",
+  "publishedAt": "2026-12-31T16:27:31.262Z"
+}

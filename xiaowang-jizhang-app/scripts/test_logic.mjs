@@ -524,4 +524,36 @@ console.log('冷启动恢复：')
   ok('冷启动恢复账本列表', cold.books.length === 1 && cold.books[0] === '我的账本')
 }
 
+console.log('应用自更新：')
+{
+  const { compareVersions, checkUpdate, UPDATE_APK_URL, VERSION_JSON_URL } = await import('../src/utils/updater.js')
+  ok('版本比较：补丁位升级', compareVersions('1.24.1', '1.24.0') === 1)
+  ok('版本比较：次版本升级', compareVersions('1.25.0', '1.24.9') === 1)
+  ok('版本比较：相同版本', compareVersions('1.24.0', '1.24.0') === 0)
+  ok('版本比较：本地更高', compareVersions('1.24.0', '1.25.0') === -1)
+  ok('更新地址指向下载站安装版 APK', UPDATE_APK_URL === 'https://adca3517fe8576b56.app.workbuddy.host/xiaowang-jizhang.apk?sharecode=OFMM663SCK')
+
+  const jsonFetch = async (url) => {
+    if (url === VERSION_JSON_URL) {
+      return { ok: true, json: async () => ({ version: '9.9.9', size: 3184453, apkUrl: UPDATE_APK_URL, notes: '测试版本' }) }
+    }
+    throw new Error('unexpected URL')
+  }
+  const u1 = await checkUpdate('1.24.0', jsonFetch)
+  ok('version.json 检测到新版本', u1.hasUpdate && u1.version === '9.9.9' && u1.size === 3184453)
+  ok('新版本下载地址为下载站 APK', u1.apkUrl === UPDATE_APK_URL)
+  const u2 = await checkUpdate('9.9.9', jsonFetch)
+  ok('已是最新版本时不提示更新', !u2.hasUpdate && u2.checked)
+
+  const fallbackFetch = async (url) => {
+    if (url === VERSION_JSON_URL) return { ok: false }
+    return { ok: true, text: async () => '<html>小王记账-v1.99.0.apk</html>' }
+  }
+  const u3 = await checkUpdate('1.24.0', fallbackFetch)
+  ok('version.json 缺失时回退解析下载站首页版本', u3.hasUpdate && u3.version === '1.99.0' && u3.apkUrl === UPDATE_APK_URL)
+
+  const u4 = await checkUpdate('1.24.0', async () => { throw new Error('offline') })
+  ok('离线时静默返回无更新', !u4.hasUpdate && !u4.checked)
+}
+
 console.log(`\n全部通过：${pass} 项断言`)

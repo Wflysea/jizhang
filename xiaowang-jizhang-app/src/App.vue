@@ -1,6 +1,9 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import { App as CapApp } from '@capacitor/app'
+import { Capacitor } from '@capacitor/core'
+import { checkUpdate } from './utils/updater.js'
+import pkg from '../package.json'
 import TabBar from './components/TabBar.vue'
 import AddSheet from './components/AddSheet.vue'
 import DetailView from './views/DetailView.vue'
@@ -24,6 +27,7 @@ const currentView = computed(() => VIEWS[tab.value])
  * 没有任何弹层时，2 秒内连按两次才退出，避免误触直接退出程序。 */
 const exitTip = ref('')
 const recurringTip = ref('')
+const updateTip = ref('')
 let lastBack = 0
 let tipTimer = null
 
@@ -36,6 +40,16 @@ onMounted(() => {
       setTimeout(() => { recurringTip.value = '' }, 3500)
     }
   } catch (e) { /* 自动补记失败不影响 App 启动 */ }
+
+  // 原生环境启动后静默检查下载站版本，发现新版本给出提示条（不打断当前操作）
+  if (Capacitor.isNativePlatform()) {
+    setTimeout(async () => {
+      try {
+        const info = await checkUpdate(pkg.version)
+        if (info.hasUpdate) updateTip.value = `发现新版本 v${info.version}，点此更新`
+      } catch (e) { /* 检查失败不影响 App */ }
+    }, 1500)
+  }
 
   CapApp.addListener('backButton', async () => {
     if (handleBack()) return                 // 已关闭某个弹层，不退出
@@ -71,6 +85,7 @@ onMounted(() => {
     <AddSheet v-if="state.editing" />
 
     <div v-if="recurringTip" class="recurring-tip">{{ recurringTip }}</div>
+    <div v-if="updateTip" class="update-tip" @click="tab = 'mine'; updateTip = ''">{{ updateTip }}</div>
     <div v-if="exitTip" class="exit-tip">{{ exitTip }}</div>
   </div>
 </template>
@@ -92,5 +107,12 @@ onMounted(() => {
   z-index: 999; animation: fade .18s ease; white-space: nowrap;
 }
 .recurring-tip { bottom: 140px; background: rgba(255, 138, 0, .94); }
+.update-tip {
+  position: fixed; left: 50%; top: calc(16px + var(--safe-top)); transform: translateX(-50%);
+  background: rgba(255, 138, 0, .96); color: #fff;
+  font-size: 13px; padding: 8px 16px; border-radius: 18px;
+  z-index: 999; animation: fade .18s ease; white-space: nowrap;
+  cursor: pointer; box-shadow: 0 4px 14px rgba(0,0,0,.15);
+}
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
 </style>

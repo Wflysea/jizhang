@@ -91,6 +91,21 @@ html = html.replace(/>(\d+(\.\d+)?)\s*MB</g, `>${sizeMB} MB<`)
 fs.writeFileSync(htmlPath, html)
 console.log(`下载页已更新：v${version} / ${sizeMB} MB`)
 
+// 供 App「检查更新」读取的轻量版本信息（避免拉取 80KB 的下载页 HTML）
+const SHARECODE = 'OFMM663SCK'
+const APK_URL = `https://adca3517fe8576b56.app.workbuddy.host/xiaowang-jizhang.apk?sharecode=${SHARECODE}`
+const versionInfo = {
+  version,
+  versionCode: Number(version.replace(/\./g, '')),
+  apk: 'xiaowang-jizhang.apk',
+  apkUrl: APK_URL,
+  size: apkSize,
+  notes: commitMsg || `小王记账 v${version} 正式版`,
+  publishedAt: new Date().toISOString()
+}
+fs.writeFileSync(path.join(SITE_DIR, 'version.json'), JSON.stringify(versionInfo, null, 2))
+console.log(`版本信息已更新：version.json → v${version}`)
+
 /* ---------- 5. 发布上线 ---------- */
 let publishOut = ''
 if (doPublish) {

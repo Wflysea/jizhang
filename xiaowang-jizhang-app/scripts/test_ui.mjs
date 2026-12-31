@@ -326,6 +326,44 @@ try {
   ok('链式结转到本年度成功', contInfo.includes(`已结转至 ${thisYear} 年`))
   ok('本年度流水未被封存（仅封存往年 2 笔）', /封存往年流水 2 笔/.test(contInfo))
 
+  // ---- 应用自更新：检查更新 + 下载站安装版地址 ----
+  await evalIn(`(() => {
+    window.__updates = []
+    const origFetch = window.fetch
+    window.fetch = function(url, opts) {
+      window.__updates.push(String(url))
+      if (String(url).includes('version.json')) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({
+          version: '9.9.9', size: 3184453, notes: '测试更新',
+          apkUrl: 'https://adca3517fe8576b56.app.workbuddy.host/xiaowang-jizhang.apk?sharecode=OFMM663SCK'
+        }) })
+      }
+      return origFetch.apply(this, arguments)
+    }
+    const origClick = HTMLAnchorElement.prototype.click
+    HTMLAnchorElement.prototype.click = function() {
+      if (this.href.includes('xiaowang-jizhang.apk')) { window.__apkClick = this.href; return }
+      return origClick.apply(this, arguments)
+    }
+    return true
+  })()`)
+  await evalIn(`(() => {
+    const li = [...document.querySelectorAll('.li')].find(e => e.textContent.includes('检查更新'));
+    li && li.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    return true
+  })()`)
+  await sleep(600)
+  const updText = await evalIn(`document.body.innerText`)
+  ok('检查更新弹窗显示新版本', /发现新版本/.test(updText) && /9\.9\.9/.test(updText))
+  ok('版本检查请求指向下载站 version.json', await evalIn(`window.__updates.some(u => u.includes('adca3517fe8576b56.app.workbuddy.host/version.json?sharecode=OFMM663SCK'))`))
+  await evalIn(`(() => {
+    const btn = [...document.querySelectorAll('.sbtn')].find(e => e.textContent.includes('立即更新'));
+    btn && btn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    return true
+  })()`)
+  await sleep(400)
+  ok('立即更新触发下载站 APK 下载地址', await evalIn(`window.__apkClick === 'https://adca3517fe8576b56.app.workbuddy.host/xiaowang-jizhang.apk?sharecode=OFMM663SCK'`))
+
   ok('无运行时错误', errors.length === 0)
   if (errors.length) console.log('  控制台错误：', errors.slice(0, 5))
 } catch (e) {

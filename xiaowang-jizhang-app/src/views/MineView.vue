@@ -1,5 +1,6 @@
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted } from 'vue'
+import { Capacitor } from '@capacitor/core'
 import {
   state, clearAll, transferText, accountBalances, accountName, timeOf,
   storageUsage, formatBytes, isNonCountable, activeBookName,
@@ -10,6 +11,7 @@ import {
   exportBackup, parseImportFile, applyImport, pickFile
 } from '../utils/dataIO.js'
 import { exportToast } from '../utils/fileExport.js'
+import { checkUpdate, runUpdate, installDownloaded, UPDATE_APK_URL } from '../utils/updater.js'
 import pkg from '../../package.json'
 
 /* ---------- 导出 ---------- */
@@ -194,6 +196,71 @@ function doUndo() {
   undoCarryOver()
   alert('已撤销结转')
 }
+
+/* ---------- 检查更新 / 应用内自更新 ---------- */
+const showUpdate = ref(false)
+const checking = ref(false)
+const updating = ref(false)
+const updateInfo = ref(null)
+const updateMsg = ref('')
+const updateProgress = ref(0)
+const needInstall = ref(false)
+
+async function checkForUpdate(showResult = true) {
+  if (checking.value) return
+  checking.value = true
+  updateMsg.value = ''
+  needInstall.value = false
+  try {
+    const info = await checkUpdate(pkg.version)
+    updateInfo.value = info
+    if (info.checked && info.hasUpdate) {
+      showUpdate.value = true
+    } else if (showResult) {
+      updateMsg.value = info.checked ? `当前已是最新版本 v${pkg.version}` : '暂时无法连接更新服务器，请稍后再试'
+      showUpdate.value = true
+    }
+  } finally {
+    checking.value = false
+  }
+}
+
+async function doUpdate() {
+  if (updating.value) return
+  updating.value = true
+  updateMsg.value = ''
+  updateProgress.value = 0
+  needInstall.value = false
+  try {
+    const res = await runUpdate(updateInfo.value?.apkUrl || UPDATE_APK_URL, st => {
+      updateProgress.value = st.progress || 0
+    })
+    if (res.installed) {
+      showUpdate.value = false
+    } else {
+      updateMsg.value = res.msg || ''
+      needInstall.value = !!res.needPermission
+    }
+  } catch (e) {
+    updateMsg.value = e.message || '更新失败，请检查网络后重试'
+  } finally {
+    updating.value = false
+  }
+}
+
+async function doInstall() {
+  try {
+    await installDownloaded()
+    showUpdate.value = false
+  } catch (e) {
+    updateMsg.value = e.message || '安装失败，请开启「允许安装未知应用」权限'
+  }
+}
+
+// 原生环境进入「我的」页时静默检查一次，有新版本直接弹窗提示
+onMounted(() => {
+  if (Capacitor.isNativePlatform()) checkForUpdate(false)
+})
 </script>
 
 <template>
@@ -289,6 +356,15 @@ function doUndo() {
         <span class="arrow">›</span>
       </button>
       <div class="li"><span class="li-ico">🏷️</span><span class="li-txt">分类管理</span><span class="arrow">›</span></div>
+      <button class="li" @click="checkForUpdate()">
+        <span class="li-ico">⬆️</span>
+        <span class="li-txt">
+          检查更新
+          <em class="li-sub">{{ updateInfo && updateInfo.hasUpdate ? `发现新版本 v${updateInfo.version}，点击升级` : `当前 v${pkg.version} · 从下载站获取最新版` }}</em>
+        </span>
+        <span class="val" v-if="checking">检查中…</span>
+        <span class="arrow">›</span>
+      </button>
     </div>
 
     <p class="ver">小王记账 v{{ pkg.version }} · Vue3 + Capacitor</p>
@@ -418,6 +494,40 @@ function doUndo() {
         </div>
       </div>
     </div>
+
+    <!-- 检查更新 / 应用内自更新弹层 -->
+    <div v-if="showUpdate" class="mask" @click.self="showUpdate = false">
+      <div class="sheet">
+        <div class="sh-head">
+          <span class="sh-title">软件更新</span>
+          <button class="sh-x" @click="showUpdate = false">✕</button>
+        </div>
+        <div class="sh-body">
+          <template v-if="updating">
+            <p class="imp-sum">正在下载最新版本 v{{ updateInfo && updateInfo.version }}…</p>
+            <div class="up-bar"><div class="up-fill" :style="{ width: updateProgress + '%' }"></div></div>
+            <p class="up-pct">{{ updateProgress }}%</p>
+          </template>
+          <template v-else-if="updateInfo && updateInfo.hasUpdate">
+            <p class="imp-sum">
+              发现新版本 <b>v{{ updateInfo.version }}</b>（当前 v{{ pkg.version }}）<br />
+              安装包大小 {{ formatBytes(updateInfo.size) }}
+            </p>
+            <p v-if="updateInfo.notes" class="hint">更新说明：{{ updateInfo.notes }}</p>
+            <p class="hint">将从下载站获取正式签名安装包并自动安装，记账数据不受影响。</p>
+          </template>
+          <p v-else class="imp-sum">{{ updateMsg || '检查完成' }}</p>
+          <p v-if="updateMsg && !(updateInfo && !updateInfo.hasUpdate)" class="hint up-msg">{{ updateMsg }}</p>
+        </div>
+        <div class="sh-foot">
+          <button class="sbtn" @click="showUpdate = false">关闭</button>
+          <button v-if="needInstall" class="sbtn ok" @click="doInstall">立即安装</button>
+          <button v-else-if="updateInfo && updateInfo.hasUpdate" class="sbtn ok" :disabled="updating" @click="doUpdate">
+            {{ updating ? '更新中…' : '立即更新' }}
+          </button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -543,4 +653,14 @@ function doUndo() {
   margin: 16px 0 8px; padding-top: 12px; border-top: 1px solid var(--line);
   font-size: 14px; font-weight: 600; color: var(--brand-dark);
 }
+.up-bar {
+  height: 8px; border-radius: 4px; background: var(--bg);
+  overflow: hidden; margin: 8px 0 4px;
+}
+.up-fill {
+  height: 100%; background: var(--brand); border-radius: 4px;
+  transition: width .3s ease;
+}
+.up-pct { font-size: 13px; color: var(--text-3); text-align: right; }
+.up-msg { color: var(--expense); }
 </style>
