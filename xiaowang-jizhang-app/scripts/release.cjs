@@ -47,6 +47,15 @@ function run(cmd, cwd = APP_DIR) {
   execSync(cmd, { cwd, env, stdio: 'inherit', shell: '/bin/bash' })
 }
 
+/** 未显式设置 GH_TOKEN 时，从 origin 远程地址中提取内嵌的访问令牌 */
+function remoteToken() {
+  try {
+    const url = execSync('git remote get-url origin', { cwd: ROOT_DIR }).toString().trim()
+    const m = url.match(/https:\/\/([^@/]+)@github\.com/)
+    return m ? decodeURIComponent(m[1]) : ''
+  } catch (e) { return '' }
+}
+
 function step(title) {
   console.log(`\n================ ${title} ================`)
 }
@@ -159,7 +168,7 @@ if (doRelease) {
   const tag = 'latest'
   const title = '小王记账 最新版'
   const notes = `小王记账 最新正式签名安装包：v${version}（${sizeMB} MB）\n\n- 安装包：${path.basename(apkSrc)}\n- 对应版本：v${version}\n- 提交信息：${commitMsg || 'chore: 发布 v' + version}\n\n历史版本可在 Git 标签 v${version} 中查看源码。`
-  const relEnv = { ...env, GH_TOKEN: process.env.GH_TOKEN || env.GH_TOKEN || '' }
+  const relEnv = { ...env, GH_TOKEN: process.env.GH_TOKEN || env.GH_TOKEN || remoteToken() }
   try {
     // 先删除旧的「最新版」Release 与标签，再重建（保证始终是最新 APK）
     try {
@@ -205,12 +214,12 @@ if (doGit) {
   }
   // 第 6 步建 Release 时 main 尚未推送本次提交，latest 标签会指向上一版提交。
   // 这里把 latest 标签强制对齐到本次发布提交，保证「最新版」源码快照与 APK 同版。
-  if (doRelease && (process.env.GH_TOKEN || env.GH_TOKEN)) {
+  if (doRelease && (process.env.GH_TOKEN || env.GH_TOKEN || remoteToken())) {
     try {
       const head = execSync('git rev-parse HEAD', { cwd: ROOT_DIR, env }).toString().trim()
       execSync(
         `gh api -X PATCH repos/${GH_REPO}/git/refs/tags/latest -f sha=${head} -F force=true`,
-        { env: { ...env, GH_TOKEN: process.env.GH_TOKEN || env.GH_TOKEN }, shell: '/bin/bash', stdio: 'ignore' }
+        { env: { ...env, GH_TOKEN: process.env.GH_TOKEN || env.GH_TOKEN || remoteToken() }, shell: '/bin/bash', stdio: 'ignore' }
       )
       console.log('✓ latest 标签已对齐到本次发布提交')
     } catch (e) {
