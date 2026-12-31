@@ -34,8 +34,12 @@ async function requestText(url, fetcher) {
     return null
   }
   if (Capacitor.isNativePlatform()) {
-    const r = await Updater.fetchText({ url })
-    return r && r.ok ? (r.body || '') : null
+    try {
+      const r = await Updater.fetchText({ url })
+      if (r && r.ok) return r.body || ''
+    } catch (e) {
+      // 插件不可用（旧安装包 / 注册异常）时退回 WebView fetch，能做多少算多少
+    }
   }
   const r = await fetch(url, { cache: 'no-store' })
   if (!r.ok) return null

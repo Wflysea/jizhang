@@ -1,9 +1,9 @@
 {
-  "version": "1.26.1",
-  "versionCode": 12601,
+  "version": "1.26.2",
+  "versionCode": 12602,
   "apk": "xiaowang-jizhang.apk",
   "apkUrl": "https://adca3517fe8576b56.app.workbuddy.host/xiaowang-jizhang.apk?sharecode=OFMM663SCK",
-  "size": 3190914,
-  "notes": "fix: 自更新改用原生请求读取版本信息，修复检查更新提示无法连接服务器",
-  "publishedAt": "2026-12-31T16:46:36.812Z"
+  "size": 3190939,
+  "notes": "fix: 修正 Updater 插件注册时机（须在 super.onCreate 前），修复更新提示插件未实现",
+  "publishedAt": "2026-12-31T16:53:59.007Z"
 }
