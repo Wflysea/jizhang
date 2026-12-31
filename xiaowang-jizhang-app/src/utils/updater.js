@@ -19,28 +19,57 @@ export function compareVersions(a, b) {
   return 0
 }
 
-/** 检查下载站是否有新版本；网络失败时静默返回 hasUpdate=false */
-export async function checkUpdate(currentVersion, fetcher = globalThis.fetch) {
-  let remote = null
-  try {
-    const r = await fetcher(VERSION_JSON_URL, { cache: 'no-store' })
-    if (r && r.ok) remote = await r.json()
-  } catch (e) { /* 网络不可用，静默忽略 */ }
+/**
+ * 发起 GET 文本请求。
+ * 原生端走插件的 fetchText（HttpURLConnection）：下载站不返回 CORS 响应头，
+ * WebView 里直接 fetch 会被浏览器拦截，表现为「无法连接服务器」。
+ * Web 端（或测试注入的 fetcher）仍走标准 fetch。失败返回 null。
+ */
+async function requestText(url, fetcher) {
+  if (typeof fetcher === 'function') {
+    const r = await fetcher(url, { cache: 'no-store' })
+    if (!r || !r.ok) return null
+    if (typeof r.text === 'function') return await r.text()
+    if (typeof r.json === 'function') return JSON.stringify(await r.json())
+    return null
+  }
+  if (Capacitor.isNativePlatform()) {
+    const r = await Updater.fetchText({ url })
+    return r && r.ok ? (r.body || '') : null
+  }
+  const r = await fetch(url, { cache: 'no-store' })
+  if (!r.ok) return null
+  return await r.text()
+}
 
-  // 兼容旧版下载站（尚无 version.json）：从首页 HTML 解析版本号
+/** 检查下载站是否有新版本；网络失败时返回 checked=false（不抛错） */
+export async function checkUpdate(currentVersion, fetcher = null) {
+  let remote = null
+  let error = ''
+
+  // 1) 读取下载站 version.json
+  try {
+    const text = await requestText(VERSION_JSON_URL, fetcher)
+    if (text) remote = JSON.parse(text)
+  } catch (e) {
+    error = e && e.message ? e.message : String(e)
+  }
+
+  // 2) 兼容旧版下载站（尚无 version.json）：从首页 HTML 解析版本号
   if (!remote || !remote.version) {
     try {
-      const r = await fetcher(`${UPDATE_SITE_URL}?sharecode=${UPDATE_SHARECODE}`, { cache: 'no-store' })
-      if (r && r.ok) {
-        const html = await r.text()
+      const html = await requestText(`${UPDATE_SITE_URL}?sharecode=${UPDATE_SHARECODE}`, fetcher)
+      if (html) {
         const m = html.match(/小王记账-v(\d+\.\d+\.\d+)\.apk/) || html.match(/小王记账 v(\d+\.\d+\.\d+)/)
         if (m) remote = { version: m[1], apkUrl: UPDATE_APK_URL }
       }
-    } catch (e) { /* 网络不可用，静默忽略 */ }
+    } catch (e) {
+      error = error || (e && e.message ? e.message : String(e))
+    }
   }
 
   if (!remote || !remote.version) {
-    return { hasUpdate: false, checked: false, currentVersion }
+    return { hasUpdate: false, checked: false, currentVersion, error }
   }
   return {
     hasUpdate: compareVersions(remote.version, currentVersion) > 0,
@@ -50,11 +79,12 @@ export async function checkUpdate(currentVersion, fetcher = globalThis.fetch) {
     apkUrl: remote.apkUrl || UPDATE_APK_URL,
     size: Number(remote.size) || 0,
     notes: remote.notes || '',
-    publishedAt: remote.publishedAt || ''
+    publishedAt: remote.publishedAt || '',
+    error: ''
   }
 }
 
-/** 执行更新：原生走 DownloadManager + 系统安装器；Web 直接触发下载站 APK 下载 */
+/** 执行更新：原生走应用内下载 + 系统安装器；Web 直接触发下载站 APK 下载 */
 export async function runUpdate(apkUrl = UPDATE_APK_URL, onProgress = () => {}) {
   if (!Capacitor.isNativePlatform()) {
     const a = document.createElement('a')
@@ -92,7 +122,7 @@ export async function runUpdate(apkUrl = UPDATE_APK_URL, onProgress = () => {}) 
           }
         } else if (st.status === 2 || st.status === 3 || ticks > 600) {
           clearInterval(timer)
-          reject(new Error('下载失败，请检查网络后重试'))
+          reject(new Error(`下载失败${st.error ? '：' + st.error : '，请检查网络后重试'}`))
         }
       } catch (err) {
         clearInterval(timer)

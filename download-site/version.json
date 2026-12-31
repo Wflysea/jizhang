@@ -1,9 +1,9 @@
 {
-  "version": "1.26.0",
-  "versionCode": 12600,
+  "version": "1.26.1",
+  "versionCode": 12601,
   "apk": "xiaowang-jizhang.apk",
   "apkUrl": "https://adca3517fe8576b56.app.workbuddy.host/xiaowang-jizhang.apk?sharecode=OFMM663SCK",
-  "size": 3189551,
-  "notes": "feat: 年度结转保留账户余额、点击账户查看消费明细、发布自动同步更新地址",
-  "publishedAt": "2026-12-31T16:42:11.471Z"
+  "size": 3190914,
+  "notes": "fix: 自更新改用原生请求读取版本信息，修复检查更新提示无法连接服务器",
+  "publishedAt": "2026-12-31T16:46:36.812Z"
 }

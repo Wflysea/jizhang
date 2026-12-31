@@ -217,7 +217,9 @@ async function checkForUpdate(showResult = true) {
     if (info.checked && info.hasUpdate) {
       showUpdate.value = true
     } else if (showResult) {
-      updateMsg.value = info.checked ? `当前已是最新版本 v${pkg.version}` : '暂时无法连接更新服务器，请稍后再试'
+      updateMsg.value = info.checked
+        ? `当前已是最新版本 v${pkg.version}`
+        : `暂时无法连接更新服务器，请稍后再试${info.error ? `（${info.error}）` : ''}`
       showUpdate.value = true
     }
   } finally {
