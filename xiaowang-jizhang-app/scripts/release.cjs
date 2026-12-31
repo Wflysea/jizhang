@@ -94,9 +94,10 @@ console.log(`下载页已更新：v${version} / ${sizeMB} MB`)
 // 供 App「检查更新」读取的轻量版本信息（避免拉取 80KB 的下载页 HTML）
 const SHARECODE = 'OFMM663SCK'
 const APK_URL = `https://adca3517fe8576b56.app.workbuddy.host/xiaowang-jizhang.apk?sharecode=${SHARECODE}`
+const [maj, min, pat] = version.split('.').map(n => parseInt(n, 10) || 0)
 const versionInfo = {
   version,
-  versionCode: Number(version.replace(/\./g, '')),
+  versionCode: maj * 10000 + min * 100 + pat,
   apk: 'xiaowang-jizhang.apk',
   apkUrl: APK_URL,
   size: apkSize,

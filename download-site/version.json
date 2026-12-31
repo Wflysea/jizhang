@@ -1,9 +1,9 @@
 {
-  "version": "1.25.0",
-  "versionCode": 1250,
+  "version": "1.25.1",
+  "versionCode": 12501,
   "apk": "xiaowang-jizhang.apk",
   "apkUrl": "https://adca3517fe8576b56.app.workbuddy.host/xiaowang-jizhang.apk?sharecode=OFMM663SCK",
-  "size": 3188222,
-  "notes": "feat: 增加应用内自更新功能，指向下载站安装版",
-  "publishedAt": "2026-12-31T16:27:31.262Z"
+  "size": 3188230,
+  "notes": "fix: 对齐 version.json 的 versionCode 与安卓版本号规则",
+  "publishedAt": "2026-12-31T16:28:51.528Z"
 }
