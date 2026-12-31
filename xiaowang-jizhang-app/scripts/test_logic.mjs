@@ -99,6 +99,30 @@ console.log('年度结转：')
   ok('撤销后 a 余额=150（2023 与 2025 流水全部解封）', accountBalanceOf('a') === 150)
 }
 
+// ---- 结转到本年度 ----
+console.log('结转到本年度：')
+{
+  const thisYear = new Date().getFullYear()
+  state.records = []
+  state.accounts = [{ id: 'a', groupId: 'financial', name: '现金' }]
+  // 往年流水：2023 净 +200
+  addRecord({ type: 'expense', amount: 100, categoryId: 'food', accountId: 'a', date: '2023-06-01' })
+  addRecord({ type: 'income', amount: 300, categoryId: 'salary', accountId: 'a', date: '2023-12-15' })
+  // 本年度流水：收入 80（不应被封存）
+  addRecord({ type: 'income', amount: 80, categoryId: 'salary', accountId: 'a', date: `${thisYear}-03-05` })
+
+  const r = carryOver(thisYear)
+  ok('可直接结转到本年度', r.ok === true && r.year === thisYear)
+  ok('封账年份=本年度', carryOverYear() === thisYear)
+  const opens = state.records.filter(x => x.carryover)
+  ok('期初余额日期为本年度 1 月 1 日', opens.length === 1 && opens[0].date === `${thisYear}-01-01`)
+  ok('期初余额=往年余额 200（不含本年度流水）', opens[0].amount === 200)
+  ok('本年度流水未被封存', carryOverInfo().closedCount === 2)
+  ok('结转后余额连续（200 + 80 = 280）', accountBalanceOf('a') === 280)
+  // 已结转至本年度时，重复结转同年被拒绝
+  ok('重复结转本年度被拒绝', carryOver(thisYear).ok === false)
+}
+
 console.log(`\n阶段一通过：${pass} 项断言`)
 
 // ---- 记账时间精确到秒 ----

@@ -113,6 +113,10 @@ try {
   })()`)
   await sleep(600)
   ok('打开年度结转弹层（年份选择器）', await evalIn(`!!document.querySelector('.year-stepper')`))
+  const thisYear = new Date().getFullYear()
+  const defaultYear = await evalIn(`(() => { const el=document.querySelector('.year-stepper .year'); return el ? el.textContent.trim() : '' })()`)
+  ok('结转默认目标年份为本年度', defaultYear === `${thisYear} 年`)
+  ok('结转按钮文案为本年度', await evalIn(`[...document.querySelectorAll('.sbtn.ok')].some(b => b.textContent.includes('结转至 ${thisYear} 年'))`))
 
   const clicked = await evalIn(`(() => {
     const btn = [...document.querySelectorAll('.sbtn.ok')].find(b => /结转至/.test(b.textContent));
@@ -131,7 +135,7 @@ try {
   })()`)
   await sleep(600)
   const info = await evalIn(`[...document.querySelectorAll('.imp-sum')].map(e=>e.textContent).join('|')`)
-  ok('显示已结转至 X 年', /已结转至/.test(info))
+  ok('显示已结转至本年度', info.includes(`已结转至 ${thisYear} 年`))
   ok('显示封存 2 笔', /封存/.test(info))
 
   await evalIn(`location.href = 'http://localhost:4173/?tab=account'`)
@@ -278,6 +282,49 @@ try {
   await sleep(500)
   const savedAmt = await evalIn(`(() => { try { return JSON.parse(localStorage.getItem('xwj_records_v1')||'[]')[0]?.amount } catch(e){ return null } })()`)
   ok('数字金额模板保存成功（255）', savedAmt === 255)
+
+  // ---- 已结转至往年时，可继续结转到本年度 ----
+  await evalIn(`(() => {
+    const prevYear = ${thisYear} - 1
+    const acc = [{id:'a',groupId:'financial',name:'现金'}]
+    const rec = [
+      {id:'old1',type:'expense',amount:100,categoryId:'food',accountId:'a',note:'',date:prevYear+'-05-01',createdAt:1},
+      {id:'old2',type:'income',amount:300,categoryId:'salary',accountId:'a',note:'',date:prevYear+'-08-01',createdAt:2},
+      {id:'open1',type:'income',amount:200,categoryId:'carryover_i',accountId:'a',note:'期初余额结转（'+prevYear+'年）',date:prevYear+'-01-01',carryover:true,createdAt:3},
+      {id:'cur1',type:'income',amount:50,categoryId:'salary',accountId:'a',note:'',date:${thisYear}+'-03-01',createdAt:4}
+    ]
+    localStorage.setItem('xwj_accounts_v1', JSON.stringify(acc))
+    localStorage.setItem('xwj_records_v1', JSON.stringify(rec))
+    localStorage.removeItem('xwj_templates_v1')
+    return true
+  })()`)
+  await evalIn(`location.href = 'http://localhost:4173/?tab=mine'`)
+  await sleep(2200)
+  await evalIn(`(() => {
+    const li = [...document.querySelectorAll('.li')].find(e => e.textContent.includes('年度结转'));
+    li && li.dispatchEvent(new MouseEvent('click',{bubbles:true}));
+    return true
+  })()`)
+  await sleep(500)
+  ok('已结转往年时显示「继续结转」入口', await evalIn(`!!document.querySelector('.carry-sep')`))
+  ok('继续结转默认目标为本年度', await evalIn(`(() => { const el=document.querySelector('.year-stepper .year'); return el && el.textContent.trim() === '${thisYear} 年' })()`))
+  ok('同时提供撤销结转与继续结转按钮', await evalIn(`!!document.querySelector('.sbtn.warn') && [...document.querySelectorAll('.sbtn.ok')].some(b=>b.textContent.includes('结转至 ${thisYear} 年'))`))
+  await evalIn(`(() => {
+    const btn = [...document.querySelectorAll('.sbtn.ok')].find(b => /结转至/.test(b.textContent));
+    btn && btn.dispatchEvent(new MouseEvent('click',{bubbles:true}));
+    return true
+  })()`)
+  await sleep(700)
+  // 结转成功后弹层自动关闭，重新打开查看封账信息
+  await evalIn(`(() => {
+    const li = [...document.querySelectorAll('.li')].find(e => e.textContent.includes('年度结转'));
+    li && li.dispatchEvent(new MouseEvent('click',{bubbles:true}));
+    return true
+  })()`)
+  await sleep(500)
+  const contInfo = await evalIn(`[...document.querySelectorAll('.imp-sum')].map(e=>e.textContent).join('|')`)
+  ok('链式结转到本年度成功', contInfo.includes(`已结转至 ${thisYear} 年`))
+  ok('本年度流水未被封存（仅封存往年 2 笔）', /封存往年流水 2 笔/.test(contInfo))
 
   ok('无运行时错误', errors.length === 0)
   if (errors.length) console.log('  控制台错误：', errors.slice(0, 5))

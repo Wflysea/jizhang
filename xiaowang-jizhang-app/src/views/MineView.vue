@@ -154,22 +154,27 @@ const showStorage = ref(false)
 
 /* ---------- 年度结转 ---------- */
 const showCarry = ref(false)
-const carryYear = ref(new Date().getFullYear() + 1)
+const thisYear = new Date().getFullYear()
+const carryYear = ref(thisYear)
 const carryInfo = computed(() => carryOverInfo())
 const carryBusy = ref(false)
 
-const thisYear = new Date().getFullYear()
+/** 是否还能继续结转：未结转，或已结转至更早年份（可继续结转到本年度及以后） */
+const canCarryMore = computed(() => !carryInfo.value || carryInfo.value.year < thisYear)
+/** 允许选择的最小目标年份：本年度，且不能早于已封账年份 */
+const minCarryYear = computed(() => Math.max(thisYear, carryInfo.value ? carryInfo.value.year + 1 : thisYear))
 const carryAccounts = computed(() =>
   accountBalances.value.map(a => ({ name: a.name, balance: a.balance }))
 )
 
 function openCarry() {
-  carryYear.value = (carryInfo.value ? carryInfo.value.year : thisYear) + 1
+  // 默认结转目标为本年度（把上年余额结转为本年度期初）；已结转过则默认下一年，避免重复结转
+  carryYear.value = minCarryYear.value
   showCarry.value = true
 }
 function stepYear(delta) {
   const y = carryYear.value + delta
-  if (y < thisYear) return
+  if (y < minCarryYear.value) return
   if (y > thisYear + 10) return
   carryYear.value = y
 }
@@ -248,7 +253,7 @@ function doUndo() {
         <span class="li-ico">📌</span>
         <span class="li-txt">
           年度结转
-          <em class="li-sub">{{ carryInfo ? `已结转至 ${carryInfo.year} 年（点击查看/撤销）` : '把上年余额结转为新年期初' }}</em>
+          <em class="li-sub">{{ carryInfo ? `已结转至 ${carryInfo.year} 年（点击查看/撤销）` : '把上年余额结转为本年度期初' }}</em>
         </span>
         <span class="arrow">›</span>
       </button>
@@ -362,7 +367,7 @@ function doUndo() {
         </div>
 
         <div class="sh-body">
-          <!-- 已结转：展示封账信息与撤销 -->
+          <!-- 已结转：展示封账信息 -->
           <template v-if="carryInfo">
             <p class="imp-sum">
               已结转至 <b>{{ carryInfo.year }} 年</b>（{{ carryInfo.cut }} 为期初日）<br />
@@ -380,8 +385,9 @@ function doUndo() {
             </p>
           </template>
 
-          <!-- 未结转：选择目标年并预览各账户余额 -->
-          <template v-else>
+          <!-- 可结转（未结转，或已结转至更早年份可继续结转到本年度） -->
+          <template v-if="canCarryMore">
+            <div v-if="carryInfo" class="carry-sep">继续结转</div>
             <p class="imp-sum">把截至 {{ carryYear - 1 }} 年末的账户余额，结转为 <b>{{ carryYear }} 年</b> 1 月 1 日的「期初余额」。</p>
             <div class="year-stepper">
               <button @click="stepYear(-1)">‹</button>
@@ -405,10 +411,10 @@ function doUndo() {
 
         <div class="sh-foot">
           <button v-if="carryInfo" class="sbtn warn" @click="doUndo">撤销结转</button>
-          <template v-else>
-            <button class="sbtn" @click="showCarry = false">取消</button>
-            <button class="sbtn ok" :disabled="carryBusy" @click="doCarry">结转至 {{ carryYear }} 年</button>
-          </template>
+          <button v-if="!canCarryMore || !carryInfo" class="sbtn" @click="showCarry = false">
+            {{ carryInfo ? '关闭' : '取消' }}
+          </button>
+          <button v-if="canCarryMore" class="sbtn ok" :disabled="carryBusy" @click="doCarry">结转至 {{ carryYear }} 年</button>
         </div>
       </div>
     </div>
@@ -533,4 +539,8 @@ function doUndo() {
   background: var(--bg); color: var(--text-2); font-size: 22px;
 }
 .year-stepper .year { font-size: 18px; font-weight: 600; min-width: 72px; text-align: center; }
+.carry-sep {
+  margin: 16px 0 8px; padding-top: 12px; border-top: 1px solid var(--line);
+  font-size: 14px; font-weight: 600; color: var(--brand-dark);
+}
 </style>
