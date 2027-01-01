@@ -4,11 +4,11 @@ import { Capacitor } from '@capacitor/core'
 import {
   state, clearAll, transferText, accountBalances, accountName, timeOf,
   storageUsage, formatBytes, isNonCountable, activeBookName,
-  carryOver, undoCarryOver, carryOverInfo, visibleRecordCount
+  carryOver, undoCarryOver, carryOverInfo, visibleRecordCount, money
 } from '../store/ledger.js'
 import { getCategory } from '../data/categories.js'
 import {
-  exportBackup, parseImportFile, applyImport, pickFile
+  exportBackup, exportMonth, parseImportFile, applyImport, pickFile
 } from '../utils/dataIO.js'
 import { exportToast } from '../utils/fileExport.js'
 import { checkUpdate, runUpdate, installDownloaded, UPDATE_APK_URL } from '../utils/updater.js'
@@ -43,10 +43,10 @@ function detailRow(r) {
   }
 }
 
-/** 分类汇总（转账、余额调整、期初余额不计入收支） */
-function byCategory() {
+/** 分类汇总（转账、余额调整、期初余额不计入收支）；可按传入的流水子集统计 */
+function byCategory(records = state.records) {
   const map = new Map()
-  for (const r of state.records) {
+  for (const r of records) {
     if (isNonCountable(r)) continue
     if (r.type === 'transfer') continue
     const type = r.type === 'income' ? '收入' : '支出'
@@ -60,10 +60,10 @@ function byCategory() {
   return [...map.values()].sort((a, b) => b['金额'] - a['金额'])
 }
 
-/** 月度汇总（不含余额调整、期初余额、转账） */
-function byMonth() {
+/** 月度汇总（不含余额调整、期初余额、转账）；可按传入的流水子集统计 */
+function byMonth(records = state.records) {
   const map = new Map()
-  for (const r of state.records) {
+  for (const r of records) {
     if (isNonCountable(r)) continue
     if (r.type === 'transfer') continue
     const m = r.date.slice(0, 7)
@@ -89,6 +89,54 @@ async function doExport(kind) {
     let msg = exportToast(res, r.name)
     if (r.zipped) msg += `（含 ${r.images} 张凭证图片）`
     else if (r.images) msg += `（含 ${r.images} 张凭证图片）`
+    alert(msg)
+  } catch (e) {
+    alert('导出失败：' + (e.message || e))
+  } finally {
+    busy.value = ''
+  }
+}
+
+/* ---------- 按月导出 ---------- */
+const monthSheet = ref(false)
+/** 有流水的月份列表（倒序）：笔数与该月收支（不含转账/调整/期初） */
+const monthOptions = computed(() => {
+  const map = new Map()
+  for (const r of state.records) {
+    const m = String(r.date || '').slice(0, 7)
+    if (!/^\d{4}-\d{2}$/.test(m)) continue
+    if (!map.has(m)) map.set(m, { month: m, count: 0, income: 0, expense: 0 })
+    const it = map.get(m)
+    it.count++
+    if (isNonCountable(r) || r.type === 'transfer') continue
+    if (r.type === 'income') it.income += r.amount
+    else it.expense += r.amount
+  }
+  return [...map.values()]
+    .map(x => ({
+      ...x,
+      label: `${x.month.slice(0, 4)}年${Number(x.month.slice(5, 7))}月`,
+      income: Math.round(x.income * 100) / 100,
+      expense: Math.round(x.expense * 100) / 100
+    }))
+    .sort((a, b) => (a.month < b.month ? 1 : -1))
+})
+
+function openMonthExport() {
+  if (!state.records.length) { alert('还没有任何记账流水可导出'); return }
+  monthSheet.value = true
+}
+
+async function doMonthExport(m) {
+  if (busy.value) return
+  monthSheet.value = false
+  busy.value = 'month'
+  try {
+    const r = await exportMonth(m, { detailRow, byCategory, byMonth })
+    const res = await r.file
+    let msg = exportToast(res, r.name)
+    msg += `\n${r.month.slice(0, 4)}年${Number(r.month.slice(5, 7))}月：${r.records} 笔流水，收入 ¥${money(r.income)}，支出 ¥${money(r.expense)}`
+    if (r.zipped) msg += `（含 ${r.images} 张凭证图片）`
     alert(msg)
   } catch (e) {
     alert('导出失败：' + (e.message || e))
@@ -297,6 +345,16 @@ onMounted(() => {
           导出备份
           <em class="li-sub">Excel（明细+账户+模板+汇总）+ 凭证图片（ZIP）</em>
         </span>
+        <span class="val" v-if="busy === 'xlsx'">导出中…</span>
+        <span class="arrow">›</span>
+      </button>
+      <button class="li" :disabled="busy === 'month'" @click="openMonthExport">
+        <span class="li-ico">🗓️</span>
+        <span class="li-txt">
+          按月导出
+          <em class="li-sub">选择月份，仅导出该月流水与分类/月度汇总</em>
+        </span>
+        <span class="val" v-if="busy === 'month'">导出中…</span>
         <span class="arrow">›</span>
       </button>
       <button class="li" @click="doImport">
@@ -312,6 +370,7 @@ onMounted(() => {
     <p class="tip">
       导出走系统分享面板（可保存到本地、发微信、传网盘）<br />
       记账模板与「凭证图片」随备份一起导出（含图片时为 .zip 压缩包）<br />
+      「按月导出」只导出所选月份的流水与汇总，便于单独发送某月账单<br />
       导入支持「合并」（保留现有数据，跳过重复）与「覆盖」（替换为文件内容）<br />
       导出的文件可直接改完再导回，无需另存备份文件
     </p>
@@ -497,6 +556,31 @@ onMounted(() => {
       </div>
     </div>
 
+    <!-- 按月导出：选择月份 -->
+    <div v-if="monthSheet" class="mask" @click.self="monthSheet = false">
+      <div class="sheet">
+        <div class="sh-head">
+          <span class="sh-title">按月导出</span>
+          <button class="sh-x" @click="monthSheet = false">✕</button>
+        </div>
+        <div class="sh-body">
+          <div class="mon-list">
+            <button v-for="m in monthOptions" :key="m.month" class="mon-row" @click="doMonthExport(m.month)">
+              <span class="mon-mid">
+                <span class="mon-name">{{ m.label }}</span>
+                <em class="mon-sub">{{ m.count }} 笔 · 收入 ¥{{ money(m.income) }} · 支出 ¥{{ money(m.expense) }}</em>
+              </span>
+              <span class="mon-go">导出 ›</span>
+            </button>
+          </div>
+          <p class="hint">仅导出所选月份的明细流水、分类汇总与月度汇总；含凭证图片时打包为 ZIP。</p>
+        </div>
+        <div class="sh-foot">
+          <button class="sbtn" @click="monthSheet = false">关闭</button>
+        </div>
+      </div>
+    </div>
+
     <!-- 检查更新 / 应用内自更新弹层 -->
     <div v-if="showUpdate" class="mask" @click.self="showUpdate = false">
       <div class="sheet">
@@ -655,6 +739,19 @@ onMounted(() => {
   margin: 16px 0 8px; padding-top: 12px; border-top: 1px solid var(--line);
   font-size: 14px; font-weight: 600; color: var(--brand-dark);
 }
+/* ---------- 按月导出 ---------- */
+.mon-list { max-height: 52vh; overflow-y: auto; padding: 6px 0; }
+.mon-row {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  padding: 12px 2px; border-bottom: 1px solid var(--line); text-align: left;
+}
+.mon-row:last-child { border-bottom: none; }
+.mon-row:active { opacity: .6; }
+.mon-mid { flex: 1; min-width: 0; }
+.mon-name { display: block; font-size: 15px; font-weight: 600; color: var(--text); }
+.mon-sub { display: block; font-style: normal; font-size: 12px; color: var(--text-3); margin-top: 3px; }
+.mon-go { flex-shrink: 0; font-size: 13px; color: var(--brand-dark); }
+
 .up-bar {
   height: 8px; border-radius: 4px; background: var(--bg);
   overflow: hidden; margin: 8px 0 4px;

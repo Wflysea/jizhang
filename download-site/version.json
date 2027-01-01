@@ -1,9 +1,9 @@
 {
-  "version": "1.26.3",
-  "versionCode": 12603,
+  "version": "1.27.0",
+  "versionCode": 12700,
   "apk": "xiaowang-jizhang.apk",
   "apkUrl": "https://adca3517fe8576b56.app.workbuddy.host/xiaowang-jizhang.apk?sharecode=OFMM663SCK",
-  "size": 3191290,
-  "notes": "feat: 新建账本保留账号与余额，我的页记录数剔除已封存往年流水与期初余额",
-  "publishedAt": "2026-12-31T17:03:41.466Z"
+  "size": 3192577,
+  "notes": "feat: 支持按月导出记账数据（选择月份导出该月流水与分类/月度汇总）",
+  "publishedAt": "2027-01-01T10:11:49.299Z"
 }

@@ -208,6 +208,54 @@ try {
   ok('无图片时导出为 .xlsx（不打包）', plain.zipped === false && /\.xlsx$/.test(plain.name))
   ok('纯 xlsx 可正常导入（不被误判为 ZIP 备份）', !plain.err && plain.records === 1 && plain.source === 'Excel')
 
+  // 按月导出：只含所选月份，含图片打包 zip，可回导
+  const monthRet = await evalIn(`(async () => {
+    const ledgerMod = await import('/src/store/ledger.js')
+    const dataIOMod = await import('/src/utils/dataIO.js')
+    const { state, accountName } = ledgerMod
+    state.accounts = [{id:'a',groupId:'financial',name:'现金'}]
+    const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+    state.records = [
+      {id:'m1',type:'expense',amount:30,categoryId:'food',accountId:'a',note:'五月午饭',date:'2024-05-01',createdAt:1},
+      {id:'m2',type:'income',amount:100,categoryId:'salary',accountId:'a',note:'五月工资',date:'2024-05-02',createdAt:2,images:[png]},
+      {id:'m3',type:'expense',amount:20,categoryId:'food',accountId:'a',note:'四月',date:'2024-04-10',createdAt:3}
+    ]
+    const detailRow = r => ({'日期':r.date,'时间':'','类型':r.type==='income'?'收入':'支出','分类':'x','金额':r.amount,'账户':accountName(r.accountId),'备注':r.note||''})
+    let seenCat = -1
+    const byCategory = (recs=state.records) => { seenCat = recs.length; return [{ '类型':'支出','分类':'餐饮','金额':recs.length,'笔数':recs.length }] }
+    const byMonth = (recs=state.records) => [{ '月份':'2024-05','收入':100,'支出':30,'结余':70 }]
+    let captured=null; const orig=URL.createObjectURL
+    URL.createObjectURL = b => { captured=b; return 'blob:x' }
+    const r = await dataIOMod.exportMonth('2024-05', { detailRow, byCategory, byMonth })
+    await r.file
+    const bytes = captured ? new Uint8Array(await captured.arrayBuffer()) : null
+    URL.createObjectURL = orig
+    const seenMay = seenCat
+    let parsed=null, err=''
+    try { parsed = await dataIOMod.parseImportFile(new File([bytes], 'm.zip', {type:'application/zip'})) } catch(e){ err=e.message }
+    const dates = parsed ? parsed.records.map(x => x.date) : []
+    state.records = [{id:'p1',type:'expense',amount:9,categoryId:'food',accountId:'a',date:'2024-06-05',createdAt:1}]
+    let captured2=false; URL.createObjectURL = b => { captured2=true; return 'blob:y' }
+    const r2 = await dataIOMod.exportMonth('2024-06', { detailRow, byCategory, byMonth })
+    await r2.file
+    URL.createObjectURL = orig
+    let err2=''
+    try { await dataIOMod.exportMonth('2024-01', { detailRow, byCategory, byMonth }) } catch(e){ err2=e.message }
+    return { name:r.name, zipped:r.zipped, images:r.images, records:r.records, income:r.income, expense:r.expense,
+      seenCat: seenMay, parsedRecords: parsed?parsed.records.length:-1, parsedImages: parsed?parsed.imageCount:-1, err, dates,
+      name2:r2.name, zipped2:r2.zipped, captured2, err2 }
+  })()`)
+  const mon = typeof monthRet === 'string' ? JSON.parse(monthRet) : monthRet
+
+  ok('按月导出文件名带月份', /2024年5月/.test(mon.name))
+  ok('按月导出仅统计所选月份（2 笔）', mon.records === 2 && mon.seenCat === 2)
+  ok('按月导出收支汇总正确（收 100 / 支 30）', mon.income === 100 && mon.expense === 30)
+  ok('按月导出含图片时打包 ZIP（1 张）', mon.zipped === true && mon.images === 1)
+  ok('按月导出的文件可正常回导（2 笔且都在 5 月）', !mon.err && mon.parsedRecords === 2 && mon.dates.every(d => d.startsWith('2024-05')))
+  ok('按月导出回导识别到图片', mon.parsedImages === 1)
+  ok('无图片月份导出为 .xlsx', mon.zipped2 === false && /\.xlsx$/.test(mon.name2) && mon.captured2 === true)
+  ok('空月份导出给出明确提示', /没有可导出/.test(mon.err2))
+
   ok('导出为 ZIP（zipped=true）', data.zipped === true)
   ok('导出包含 1 张图片', data.images === 1)
   ok('ZIP 字节数 > 0', data.zipBytes > 0)

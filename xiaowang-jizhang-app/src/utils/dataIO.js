@@ -212,6 +212,92 @@ export async function exportBackup(balances, summaryBuilders) {
   }
 }
 
+/**
+ * 按月导出：只导出指定月份（YYYY-MM）的流水与汇总
+ *  - 明细流水（该月全部记录，含转账/调整/期初余额，可回导合并）
+ *  - 分类汇总（该月）、月度汇总（该月一行）
+ *  - 该月流水带凭证图片时打包为 .zip，否则直接 .xlsx
+ * @param {string} ym 月份，格式 YYYY-MM
+ * @param {object} summaryBuilders { detailRow(r), byCategory(records), byMonth(records) }
+ */
+export async function exportMonth(ym, summaryBuilders) {
+  const month = String(ym || '')
+  if (!/^\d{4}-\d{2}$/.test(month)) throw new Error('月份格式无效')
+  const XLSX = await loadXLSX()
+  const wb = XLSX.utils.book_new()
+
+  const monthRecords = state.records
+    .filter(r => String(r.date || '').slice(0, 7) === month)
+    .slice()
+    .sort((a, b) => (a.date === b.date ? (String(b.time || '') > String(a.time || '') ? 1 : -1) : (a.date < b.date ? 1 : -1)))
+  if (!monthRecords.length) throw new Error('该月份没有可导出的流水')
+
+  // 收集该月凭证图片
+  const imageRefs = new Map()
+  const imageFiles = []
+  for (const r of monthRecords) {
+    if (!Array.isArray(r.images) || !r.images.length) continue
+    const refs = []
+    r.images.forEach((img, k) => {
+      const parsed = dataUrlToBytes(img)
+      if (!parsed) return
+      const safeId = String(r.id).replace(/[^A-Za-z0-9_.-]/g, '_')
+      const fname = `images/${safeId}_${k}.${extOfMime(parsed.mime)}`
+      imageFiles.push({ name: fname, bytes: parsed.bytes })
+      refs.push(fname)
+    })
+    if (refs.length) imageRefs.set(r.id, refs)
+  }
+
+  const detail = monthRecords.map(r => {
+    const row = { ...summaryBuilders.detailRow(r), '记录ID': r.id }
+    row['结转'] = r.carryover ? '是' : ''
+    row['凭证图片'] = (imageRefs.get(r.id) || []).join('；')
+    return row
+  })
+  const wsDetail = XLSX.utils.json_to_sheet(detail)
+  wsDetail['!cols'] = [{ wch: 12 }, { wch: 9 }, { wch: 6 }, { wch: 10 }, { wch: 10 }, { wch: 22 }, { wch: 24 }, { wch: 20 }, { wch: 6 }, { wch: 30 }]
+  XLSX.utils.book_append_sheet(wb, wsDetail, '明细流水')
+
+  const wsCat = XLSX.utils.json_to_sheet(summaryBuilders.byCategory(monthRecords))
+  wsCat['!cols'] = [{ wch: 6 }, { wch: 10 }, { wch: 12 }, { wch: 8 }]
+  XLSX.utils.book_append_sheet(wb, wsCat, '分类汇总')
+
+  const wsMon = XLSX.utils.json_to_sheet(summaryBuilders.byMonth(monthRecords))
+  wsMon['!cols'] = [{ wch: 10 }, { wch: 12 }, { wch: 12 }, { wch: 12 }]
+  XLSX.utils.book_append_sheet(wb, wsMon, '月度汇总')
+
+  const xlsxB64 = XLSX.write(wb, { type: 'base64', bookType: 'xlsx' })
+
+  const _book = state.books && state.books.find(b => b.id === state.activeBookId)
+  const bookLabel = (_book ? _book.name : '账本').replace(/[\\/:*?"<>|]/g, '_').slice(0, 16)
+  const [yy, mm] = month.split('-')
+
+  let file, name, zipped = false
+  if (imageFiles.length) {
+    const zipBytes = zipStore([
+      { name: 'data.xlsx', bytes: base64ToBytes(xlsxB64) },
+      ...imageFiles
+    ])
+    name = `小王记账_${bookLabel}_${yy}年${Number(mm)}月_导出_${stamp()}.zip`
+    file = exportFile(name, bytesToBase64(zipBytes), 'application/zip')
+    zipped = true
+  } else {
+    name = `小王记账_${bookLabel}_${yy}年${Number(mm)}月_导出_${stamp()}.xlsx`
+    file = exportFile(name, xlsxB64, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+  }
+
+  const sum = summaryBuilders.byMonth(monthRecords)[0] || { 收入: 0, 支出: 0 }
+  return {
+    file, name, zipped,
+    month,
+    records: monthRecords.length,
+    images: imageFiles.length,
+    income: sum['收入'] || 0,
+    expense: sum['支出'] || 0
+  }
+}
+
 /* ==================== 导入：解析 ==================== */
 
 const truthy = v => v === true || v === 'true' || v === 1 || v === '1'
