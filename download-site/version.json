@@ -1,9 +1,9 @@
 {
-  "version": "1.27.0",
-  "versionCode": 12700,
+  "version": "1.27.1",
+  "versionCode": 12701,
   "apk": "xiaowang-jizhang.apk",
   "apkUrl": "https://adca3517fe8576b56.app.workbuddy.host/xiaowang-jizhang.apk?sharecode=OFMM663SCK",
-  "size": 3192577,
-  "notes": "feat: 支持按月导出记账数据（选择月份导出该月流水与分类/月度汇总）",
-  "publishedAt": "2027-01-01T10:11:49.299Z"
+  "size": 3192578,
+  "notes": "fix: 更新时始终重新下载安装包，避免残留旧包导致重复安装旧版本",
+  "publishedAt": "2027-01-01T11:45:06.764Z"
 }

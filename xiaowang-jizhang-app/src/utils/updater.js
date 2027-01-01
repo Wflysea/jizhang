@@ -102,14 +102,10 @@ export async function runUpdate(apkUrl = UPDATE_APK_URL, onProgress = () => {}) 
     return { installed: false, msg: '已开始下载，安装完成后打开即可使用新版本' }
   }
 
-  // 已有下载好的安装包时直接安装（例如用户刚开启「允许安装未知应用」权限后重试）
-  try {
-    await Updater.install()
-    return { installed: true }
-  } catch (e) {
-    // 无安装包时继续下载；权限被拒时先下载再提示安装
-  }
-
+  // 注意：不能先尝试安装旧安装包。
+  // 之前下载目录里可能残留上一版 APK（如上一次升级留下的旧包），
+  // 直接 install() 会把旧版本再装一遍。这里始终重新下载，download() 会先清理旧包。
+  // 仅在「已下载完成但缺安装权限」的场景由「立即安装」调用 installDownloaded()。
   const { downloadId } = await Updater.download({ url: apkUrl })
   return await new Promise((resolve, reject) => {
     let ticks = 0
